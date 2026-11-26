@@ -47,6 +47,7 @@ fn long_version() -> &'static str {
 pub enum FochCliCommands {
 	Test(TestArgs),
 	Check(CheckArgs),
+	Manifest(ManifestArgs),
 	Merge(MergeArgs),
 	Graph(GraphArgs),
 	Simplify(SimplifyArgs),
@@ -370,6 +371,24 @@ pub struct CheckArgs {
 pub enum CheckOutputFormat {
 	Text,
 	Json,
+}
+
+/// Report the problems of a project manifest, the way the editor reads them.
+#[derive(Parser, Debug)]
+#[command(
+	about = "Report the problems of a project manifest",
+	after_help = "Examples:\n  foch manifest ./foch.toml\n  foch manifest ./foch.toml --format json\n  foch manifest ./foch.toml --strict"
+)]
+pub struct ManifestArgs {
+	#[arg(value_name = "MANIFEST")]
+	pub path: PathBuf,
+
+	#[arg(long, value_enum, default_value_t = CheckOutputFormat::Text)]
+	pub format: CheckOutputFormat,
+
+	/// Exit with 2 when the manifest holds only warnings.
+	#[arg(long)]
+	pub strict: bool,
 }
 
 #[derive(Clone, Parser, Debug, Eq, PartialEq)]

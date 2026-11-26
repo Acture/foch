@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::ConfigError;
+use super::problems::{ProblemAnchor, ProjectProblem};
+use super::visibility;
 use crate::game::eu4::script::parser::parse_clausewitz_content;
 
 /// How migrated GUI actions are presented, for the whole playset.
@@ -69,65 +71,129 @@ impl GuiConfig {
 		self.mode.is_none() && self.text.is_empty() && self.visibility.is_empty()
 	}
 
-	pub fn validate(&self) -> Result<(), ConfigError> {
+	/// Every problem of the GUI configuration, each anchored where it sits.
+	///
+	/// The findings are the ones [`Self::validate`] refuses the manifest
+	/// for, plus the doubts the visibility overrides raise about the
+	/// button context they are written in.
+	pub fn problems(&self) -> Vec<ProjectProblem> {
+		let mut problems = Vec::new();
 		if let Some(mode @ (GuiMode::Window | GuiMode::Mixed)) = self.mode {
-			return Err(ConfigError::new(format!(
-				"gui mode `{}` is not implemented yet; use `decisions`",
-				match mode {
-					GuiMode::Window => "window",
-					_ => "mixed",
-				}
-			)));
+			problems.push(ProjectProblem::error(
+				ProblemAnchor::Field {
+					section: "gui",
+					field: "mode",
+				},
+				format!(
+					"gui mode `{}` is not implemented yet; use `decisions`",
+					match mode {
+						GuiMode::Window => "window",
+						_ => "mixed",
+					}
+				),
+			));
 		}
 		let mut texts = std::collections::BTreeSet::new();
-		for entry in &self.text {
+		for (index, entry) in self.text.iter().enumerate() {
 			if !is_identifier(&entry.key) {
-				return Err(ConfigError::new(format!(
-					"gui text override key `{}` is not a localisation key",
-					entry.key
-				)));
+				problems.push(ProjectProblem::error(
+					ProblemAnchor::EntryField {
+						section: "gui.text",
+						index,
+						field: "key",
+					},
+					format!(
+						"gui text override key `{}` is not a localisation key",
+						entry.key
+					),
+				));
 			}
 			if let Some(language) = &entry.language
 				&& !is_identifier(language)
 			{
-				return Err(ConfigError::new(format!(
-					"gui text override for `{}` names invalid language `{language}`",
-					entry.key
-				)));
+				problems.push(ProjectProblem::error(
+					ProblemAnchor::EntryField {
+						section: "gui.text",
+						index,
+						field: "language",
+					},
+					format!(
+						"gui text override for `{}` names invalid language `{language}`",
+						entry.key
+					),
+				));
 			}
 			if !texts.insert((&entry.key, &entry.language)) {
-				return Err(ConfigError::new(format!(
-					"gui text override for `{}` is given twice",
-					entry.key
-				)));
+				problems.push(ProjectProblem::error(
+					ProblemAnchor::Entry {
+						section: "gui.text",
+						index,
+					},
+					format!("gui text override for `{}` is given twice", entry.key),
+				));
 			}
 		}
 		let mut buttons = std::collections::BTreeSet::new();
-		for entry in &self.visibility {
+		for (index, entry) in self.visibility.iter().enumerate() {
 			if entry.mod_id.is_empty() || !is_identifier(&entry.button) {
-				return Err(ConfigError::new(format!(
-					"gui visibility override needs a mod and a button name, got `{}` / `{}`",
-					entry.mod_id, entry.button
-				)));
+				problems.push(ProjectProblem::error(
+					ProblemAnchor::Entry {
+						section: "gui.visibility",
+						index,
+					},
+					format!(
+						"gui visibility override needs a mod and a button name, got `{}` / `{}`",
+						entry.mod_id, entry.button
+					),
+				));
 			}
 			if !buttons.insert((&entry.mod_id, &entry.button)) {
-				return Err(ConfigError::new(format!(
-					"gui visibility override for `{}` in mod `{}` is given twice",
-					entry.button, entry.mod_id
-				)));
+				problems.push(ProjectProblem::error(
+					ProblemAnchor::Entry {
+						section: "gui.visibility",
+						index,
+					},
+					format!(
+						"gui visibility override for `{}` in mod `{}` is given twice",
+						entry.button, entry.mod_id
+					),
+				));
 			}
 			let parsed = parse_clausewitz_content(
 				crate::model::GamePath::new("gui_visibility.txt").expect("synthetic game path"),
 				&entry.trigger,
 			);
 			if !parsed.diagnostics.is_empty() || parsed.ast.statements.is_empty() {
-				return Err(ConfigError::new(format!(
-					"gui visibility override for `{}` is not trigger script",
-					entry.button
-				)));
+				problems.push(ProjectProblem::error(
+					ProblemAnchor::EntryField {
+						section: "gui.visibility",
+						index,
+						field: "trigger",
+					},
+					format!(
+						"gui visibility override for `{}` is not trigger script",
+						entry.button
+					),
+				));
+				continue;
 			}
+			problems.extend(visibility::trigger_problems(
+				&parsed.ast.statements,
+				ProblemAnchor::EntryField {
+					section: "gui.visibility",
+					index,
+					field: "trigger",
+				},
+			));
 		}
-		Ok(())
+		problems
+	}
+
+	pub fn validate(&self) -> Result<(), ConfigError> {
+		match ProjectProblem::first_error(self.problems()) {
+			Some(problem) => Err(ConfigError::new(problem.message)),
+			None => Ok(()),
+		}
 	}
 }
 

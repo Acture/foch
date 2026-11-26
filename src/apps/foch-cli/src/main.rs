@@ -108,6 +108,9 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
 	let (mut config, config_file) = load_or_init_config()?;
 	match command {
 		arg::FochCliCommands::Check(check_args) => handler::check::handle_check(check_args, config),
+		arg::FochCliCommands::Manifest(manifest_args) => {
+			handler::manifest::handle_manifest(manifest_args)
+		}
 		arg::FochCliCommands::Merge(merge_args) => handler::merge::handle_merge(merge_args, config),
 		arg::FochCliCommands::Graph(graph_args) => handler::graph::handle_graph(graph_args, config),
 		arg::FochCliCommands::Simplify(simplify_args) => {

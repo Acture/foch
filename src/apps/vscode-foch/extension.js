@@ -65,7 +65,10 @@ function buildDocumentSelector() {
 		{ scheme: 'file', pattern: '**/common/defines/**/*.{txt,lua}' },
 		{ scheme: 'file', pattern: '**/interface/**/*.{txt,gui}' },
 		{ scheme: 'file', pattern: '**/common/interface/**/*.{txt,gui}' },
-		{ scheme: 'file', pattern: '**/gfx/**/*.gfx' }
+		{ scheme: 'file', pattern: '**/gfx/**/*.gfx' },
+		// The project manifest is read by the server as a manifest, not as
+		// a mod's script.
+		{ scheme: 'file', pattern: '**/foch.toml' }
 	];
 }
 

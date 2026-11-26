@@ -51,6 +51,7 @@ impl Fixture {
 		backend.state.write().await.targets = vec![ScanTarget {
 			path: self._root.path().to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 		backend
 			.did_open(

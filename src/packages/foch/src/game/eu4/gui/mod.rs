@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use crate::game::eu4::script::parser::{AstFile, AstStatement, AstValue};
 pub use context::{Binding, ScopeUse, ScriptCall, ScriptKind, ScriptSource, Stage};
 use context::{ContextWalk, Rewrite, ScriptDefinitions};
-pub use decision::{GeneratedDecision, GuiOverrides, RouteContext, SourceMod};
+pub use decision::{GeneratedDecision, GuiOverrides, RouteContext, SourceMod, kept_in_gui};
 pub use host::{HostRoot, documented_host};
 pub use widget::{WidgetNode, WidgetPath, named_widgets};
 
@@ -84,6 +84,26 @@ impl ExtractedFeature {
 			.map(|usage| &usage.binding)
 			.collect()
 	}
+}
+
+/// The names the custom GUI definitions of a file declare.
+///
+/// The migration reads the name of each definition to know which mod owns
+/// the button, and which definition wins when two mods declare one.
+pub fn custom_gui_buttons(file: &AstFile) -> Vec<String> {
+	file.statements
+		.iter()
+		.filter_map(|statement| {
+			let AstStatement::Assignment {
+				value: AstValue::Block { items, .. },
+				..
+			} = statement
+			else {
+				return None;
+			};
+			widget::scalar(items, "name")
+		})
+		.collect()
 }
 
 struct CustomGuiDefinition {

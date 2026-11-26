@@ -1,12 +1,17 @@
 mod cultures;
+mod diagnostics;
 mod fingerprint;
 mod gui;
+mod problems;
 mod repairs;
 mod transform;
+mod visibility;
 
 pub use cultures::{CultureConfig, CultureRenameEntry, CultureRepairEntry};
+pub use diagnostics::{ManifestProblem, diagnose_manifest};
 pub use fingerprint::compute_playset_fingerprint;
 pub use gui::{GuiConfig, GuiMode, GuiTextOverride, GuiVisibilityOverride};
+pub use problems::{ProblemAnchor, ProblemSeverity, ProjectProblem};
 pub(crate) use repairs::repairs_identity;
 pub use repairs::{SourceRepairEntry, proposed_repair_entry, render_repairs_toml};
 pub use transform::SourceEdit;
@@ -95,21 +100,32 @@ fn is_plugin_sha256(value: &str) -> bool {
 	value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn validate_plugins(plugins: &[PluginDeclaration]) -> Result<(), String> {
+/// Every problem of the plugin declarations, each anchored where it sits.
+pub(crate) fn plugins_problems(plugins: &[PluginDeclaration]) -> Vec<ProjectProblem> {
+	let mut problems = Vec::new();
 	let mut seen = HashSet::new();
 	for (index, plugin) in plugins.iter().enumerate() {
 		let entry = format!("[[plugins]] entry {}", index + 1);
+		let anchor = ProblemAnchor::Entry {
+			section: "plugins",
+			index,
+		};
 		if plugin.id.is_empty() || plugin.id.chars().any(char::is_whitespace) {
-			return Err(format!(
-				"{entry}: id must be a non-empty identifier without whitespace"
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("{entry}: id must be a non-empty identifier without whitespace"),
 			));
 		}
 		if !seen.insert(plugin.id.clone()) {
-			return Err(format!("{entry}: duplicate plugin id `{}`", plugin.id));
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("{entry}: duplicate plugin id `{}`", plugin.id),
+			));
 		}
 		if plugin.game.is_empty() || plugin.game.chars().any(char::is_whitespace) {
-			return Err(format!(
-				"{entry}: game must be a non-empty identifier without whitespace"
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("{entry}: game must be a non-empty identifier without whitespace"),
 			));
 		}
 		if plugin
@@ -117,29 +133,46 @@ fn validate_plugins(plugins: &[PluginDeclaration]) -> Result<(), String> {
 			.as_deref()
 			.is_some_and(|repo| repo.trim().is_empty())
 		{
-			return Err(format!("{entry}: repo must be non-empty when set"));
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("{entry}: repo must be non-empty when set"),
+			));
 		}
 		if plugin
 			.game_versions
 			.as_deref()
 			.is_some_and(|versions| versions.trim().is_empty())
 		{
-			return Err(format!("{entry}: game_versions must be non-empty when set"));
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("{entry}: game_versions must be non-empty when set"),
+			));
 		}
 		if let Some(version) = &plugin.min_version
 			&& semver::Version::parse(version).is_err()
 		{
-			return Err(format!(
-				"{entry}: min_version `{version}` is not a semver version"
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("{entry}: min_version `{version}` is not a semver version"),
 			));
 		}
 		if let Some(digest) = &plugin.sha256
 			&& !is_plugin_sha256(digest)
 		{
-			return Err(format!("{entry}: sha256 must be 64 hexadecimal digits"));
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("{entry}: sha256 must be 64 hexadecimal digits"),
+			));
 		}
 	}
-	Ok(())
+	problems
+}
+
+fn validate_plugins(plugins: &[PluginDeclaration]) -> Result<(), String> {
+	match ProjectProblem::first_error(plugins_problems(plugins)) {
+		Some(problem) => Err(problem.message),
+		None => Ok(()),
+	}
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -183,7 +216,10 @@ impl<'de> Deserialize<'de> for Project {
 		ResolutionMap::from_entries(&raw.resolutions).map_err(serde::de::Error::custom)?;
 		raw.cultures.validate().map_err(serde::de::Error::custom)?;
 		raw.gui.validate().map_err(serde::de::Error::custom)?;
-		repairs::validate_repairs(&raw.repairs).map_err(serde::de::Error::custom)?;
+		if let Some(problem) = ProjectProblem::first_error(repairs::repairs_problems(&raw.repairs))
+		{
+			return Err(serde::de::Error::custom(problem.message));
+		}
 		validate_plugins(&raw.plugins).map_err(serde::de::Error::custom)?;
 		Ok(Self {
 			project: raw.project,
@@ -530,7 +566,9 @@ impl ResolutionMap {
 	pub fn from_entries(entries: &[ResolutionEntry]) -> Result<Self, ConfigError> {
 		let mut map = Self::default();
 		for (index, entry) in entries.iter().enumerate() {
-			entry.validate(index)?;
+			if let Some(message) = entry.problems().into_iter().next() {
+				return Err(ConfigError::resolution_entry(index, message));
+			}
 			if let Some(mod_id) = &entry.mod_id {
 				let priority_boost = entry
 					.priority_boost
@@ -637,80 +675,134 @@ impl ResolutionMap {
 	}
 }
 
-impl ResolutionEntry {
-	fn validate(&self, index: usize) -> Result<(), ConfigError> {
-		if self.selector_count() != 1 {
-			return Err(ConfigError::resolution_entry(
-				index,
-				"exactly one selector (file, conflict_id, mod, match) must be set",
+/// Every problem of the resolution entries, each anchored where it sits.
+///
+/// Two entries for the same selector are a doubt rather than a refusal: the
+/// later one replaces the earlier one, and the manifest says nothing about
+/// which was meant.
+pub(crate) fn resolutions_problems(entries: &[ResolutionEntry]) -> Vec<ProjectProblem> {
+	let mut problems = Vec::new();
+	for (index, entry) in entries.iter().enumerate() {
+		let anchor = ProblemAnchor::Entry {
+			section: "resolutions",
+			index,
+		};
+		for message in entry.problems() {
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				format!("invalid [[resolutions]] entry {}: {message}", index + 1),
 			));
 		}
-		if matches!(self.keep_existing, Some(false)) {
-			return Err(ConfigError::resolution_entry(
-				index,
-				"keep_existing must be true when set",
+	}
+	let mut files = BTreeMap::new();
+	let mut conflicts = BTreeMap::new();
+	let mut mods = BTreeMap::new();
+	let mut policies = BTreeMap::new();
+	for (index, entry) in entries.iter().enumerate() {
+		let anchor = ProblemAnchor::Entry {
+			section: "resolutions",
+			index,
+		};
+		if entry.policy.is_some() {
+			if let Some(file) = &entry.file
+				&& policies.insert(file.clone(), index).is_some()
+			{
+				problems.push(ProjectProblem::warning(
+					anchor.clone(),
+					format!(
+						"another [[resolutions]] entry already sets the policy for `{}`; this one replaces it",
+						file.as_str()
+					),
+				));
+			}
+			continue;
+		}
+		if let Some(file) = &entry.file
+			&& files.insert(file.clone(), index).is_some()
+		{
+			problems.push(ProjectProblem::warning(
+				anchor.clone(),
+				format!(
+					"another [[resolutions]] entry already resolves `{}`; this one replaces it",
+					file.as_str()
+				),
 			));
+		}
+		if let Some(conflict_id) = &entry.conflict_id
+			&& conflicts.insert(conflict_id.clone(), index).is_some()
+		{
+			problems.push(ProjectProblem::warning(
+				anchor.clone(),
+				format!(
+					"another [[resolutions]] entry already resolves the conflict `{conflict_id}`; this one replaces it"
+				),
+			));
+		}
+		if let Some(mod_id) = &entry.mod_id
+			&& mods.insert(mod_id.clone(), index).is_some()
+		{
+			problems.push(ProjectProblem::warning(
+				anchor,
+				format!(
+					"another [[resolutions]] entry already sets the priority boost of mod `{mod_id}`; this one replaces it"
+				),
+			));
+		}
+	}
+	problems
+}
+
+impl ResolutionEntry {
+	/// The problems of the entry, in the order they are read.
+	fn problems(&self) -> Vec<String> {
+		let mut problems = Vec::new();
+		if self.selector_count() != 1 {
+			problems.push(
+				"exactly one selector (file, conflict_id, mod, match) must be set".to_string(),
+			);
+			return problems;
+		}
+		if matches!(self.keep_existing, Some(false)) {
+			problems.push("keep_existing must be true when set".to_string());
 		}
 		if self.mod_id.is_some() {
 			if self.priority_boost.is_none() {
-				return Err(ConfigError::resolution_entry(
-					index,
-					"mod selector requires priority_boost action",
-				));
+				problems.push("mod selector requires priority_boost action".to_string());
 			}
 			if self.all_action_count() != 1 {
-				return Err(ConfigError::resolution_entry(
-					index,
-					"priority_boost cannot be combined with prefer_mod, prefer_candidate, use_file, keep_existing, handler, or policy",
-				));
+				problems.push(
+					"priority_boost cannot be combined with prefer_mod, prefer_candidate, use_file, keep_existing, handler, or policy".to_string(),
+				);
 			}
-			return Ok(());
+			return problems;
 		}
 		if self.priority_boost.is_some() {
-			return Err(ConfigError::resolution_entry(
-				index,
-				"priority_boost requires mod selector",
-			));
+			problems.push("priority_boost requires mod selector".to_string());
 		}
 		if self.handler.is_some() && self.r#match.is_none() {
-			return Err(ConfigError::resolution_entry(
-				index,
-				"handler action requires match selector",
-			));
+			problems.push("handler action requires match selector".to_string());
 		}
 		if self.policy.is_some() && !(self.file.is_some() || self.r#match.is_some()) {
-			return Err(ConfigError::resolution_entry(
-				index,
-				"policy action requires file selector or match selector",
-			));
+			problems.push("policy action requires file selector or match selector".to_string());
 		}
 		if let Some(candidate) = self.prefer_candidate {
 			if self.conflict_id.is_none() {
-				return Err(ConfigError::resolution_entry(
-					index,
-					"prefer_candidate requires an exact conflict_id selector",
-				));
+				problems
+					.push("prefer_candidate requires an exact conflict_id selector".to_string());
 			}
 			if candidate == 0 {
-				return Err(ConfigError::resolution_entry(
-					index,
-					"prefer_candidate is one-based and must be at least 1",
-				));
+				problems.push("prefer_candidate is one-based and must be at least 1".to_string());
 			}
 		}
 		if self.all_action_count() != 1 {
-			return Err(ConfigError::resolution_entry(
-				index,
-				"exactly one action (prefer_mod, prefer_candidate, use_file, keep_existing, handler, policy) must be set",
-			));
+			problems.push(
+				"exactly one action (prefer_mod, prefer_candidate, use_file, keep_existing, handler, policy) must be set".to_string(),
+			);
 		}
 		if self.keep_existing.is_some() && self.file.is_none() {
-			return Err(ConfigError::resolution_entry(
-				index,
-				"keep_existing action requires file selector",
-			));
+			problems.push("keep_existing action requires file selector".to_string());
 		}
-		Ok(())
+		problems
 	}
 
 	fn selector_count(&self) -> usize {
@@ -916,12 +1008,14 @@ impl Project {
 						source: serde::de::Error::custom(error),
 					})?;
 				merged.repairs.extend(config.repairs);
-				repairs::validate_repairs(&merged.repairs).map_err(|error| {
-					FochConfigLoadError::Parse {
+				if let Some(problem) =
+					ProjectProblem::first_error(repairs::repairs_problems(&merged.repairs))
+				{
+					return Err(FochConfigLoadError::Parse {
 						path: path.clone(),
-						source: serde::de::Error::custom(error),
-					}
-				})?;
+						source: serde::de::Error::custom(problem.message),
+					});
+				}
 				if config.project.is_some() {
 					merged.project = config.project;
 				}
