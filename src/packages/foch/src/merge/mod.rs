@@ -9,6 +9,7 @@ pub(crate) mod boolean;
 pub(crate) mod combined_text;
 mod commit;
 pub(crate) mod error;
+mod events;
 pub(crate) mod gui;
 pub(crate) mod kernel;
 pub(crate) mod kernel_adapter;
@@ -40,6 +41,12 @@ pub use analyze::{
 };
 pub use commit::{CommitAuthorization, CommitResult, ReplacementTarget};
 pub use error::{MergeError, MergeErrorSubject};
+pub use events::{
+	GraphAccumulator, GraphQuery, RELATIONSHIP_GRAPH_SCHEMA, REVIEW_EVENT_SCHEMA,
+	RelationshipGraph, ReviewEvent, ReviewStream, relationship_graph,
+	relationship_graph_from_events, relationship_graph_of_review_parts, render_relationship_graph,
+	replay_review,
+};
 pub use kernel_adapter::{MergeBackendDescriptor, MergeBackendId};
 #[allow(unused_imports)]
 pub(crate) use output::{localisation_merge, materialize, stale_vanilla};

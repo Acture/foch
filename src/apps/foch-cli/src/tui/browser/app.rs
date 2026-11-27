@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::cli::arg::{DataBuildArgs, MergeArgs};
 use crate::cli::handler::input::{RepairTarget, repair_targets};
@@ -12,9 +12,10 @@ use crossterm::event::{
 };
 use foch::input::{CurrentEu4Input, DetectedPlaysetMod};
 use foch::merge::{
-	AnalyzedMerge, DecisionAction, DecisionOption, DecisionPoint, DecisionScope,
-	MergeAnalysisStatus, MergeDisposition, MergeProgress, MergeReviewSummary, MergeUnitOutcome,
-	UnitConflicts, default_merge_workers,
+	AnalyzedMerge, DecisionAction, DecisionOption, DecisionPoint, DecisionScope, GraphAccumulator,
+	GraphQuery, MergeAnalysisStatus, MergeDisposition, MergeProgress, MergeReviewMod,
+	MergeReviewSummary, MergeUnitOutcome, RelationshipGraph, ReviewEvent, UnitConflicts,
+	default_merge_workers, relationship_graph_of_review_parts,
 };
 use foch::plugin::{
 	self, GameIdentity, LanguagePreference, MirrorPreference, PluginOverview, TransportPreference,
@@ -56,6 +57,9 @@ pub struct AnalysisView {
 	pub conflicts: BTreeMap<String, UnitConflicts>,
 	/// Every decision point, in review order.
 	pub decisions: Vec<DecisionPoint>,
+	/// The playset's mods in load order. The relationship graph is built from
+	/// them and the units, the same way `--graph-json` builds it.
+	pub mods: Vec<MergeReviewMod>,
 }
 
 impl AnalysisView {
@@ -71,6 +75,7 @@ impl AnalysisView {
 				.map(|conflicts| (conflicts.unit_id.clone(), conflicts.clone()))
 				.collect(),
 			decisions: review.decisions().to_vec(),
+			mods: review.mods().to_vec(),
 		}
 	}
 
@@ -459,7 +464,17 @@ pub struct App {
 		&foch::plugin::TransportConfig,
 		&foch::plugin::ConnectivityProbeOptions,
 	) -> foch::plugin::ConnectivityReport,
+	pub(super) graph_events: GraphAccumulator,
+	pub(super) live_graph: RelationshipGraph,
+	/// The events arrived since the graph was last drawn. Rebuilding it for
+	/// every event would cost a whole graph per unit.
+	pub(super) graph_dirty: bool,
+	/// When the live graph was last drawn.
+	pub(super) graph_drawn_at: Option<Instant>,
 }
+
+/// How often the live relationship graph is rebuilt while an analysis runs.
+const GRAPH_REDRAW_INTERVAL: Duration = Duration::from_millis(200);
 
 fn live_connectivity_probe(
 	config: &foch::plugin::TransportConfig,
@@ -523,6 +538,10 @@ impl Default for App {
 			host_label: String::new(),
 			connectivity: None,
 			connectivity_probe: live_connectivity_probe,
+			graph_events: GraphAccumulator::default(),
+			live_graph: RelationshipGraph::default(),
+			graph_dirty: false,
+			graph_drawn_at: None,
 		}
 	}
 }
@@ -687,6 +706,9 @@ impl App {
 			jobs: (settings.merge_workers != default_merge_workers())
 				.then_some(settings.merge_workers),
 			review_json: None,
+			graph_json: None,
+			graph_focus: None,
+			graph_top: None,
 		}
 	}
 
@@ -807,6 +829,10 @@ impl App {
 	pub(super) fn analyzing(&mut self) {
 		self.selectable = false;
 		self.analyzed_with = Some((self.effective_settings(), self.effective_exclusions()));
+		self.graph_events = GraphAccumulator::default();
+		self.live_graph = RelationshipGraph::default();
+		self.graph_dirty = false;
+		self.graph_drawn_at = None;
 		self.phase = Phase::Analyzing {
 			started: Instant::now(),
 			progress: None,
@@ -817,6 +843,47 @@ impl App {
 		if let Phase::Analyzing { progress, .. } = &mut self.phase {
 			*progress = Some(update);
 		}
+	}
+
+	pub(super) fn review_event(&mut self, event: &ReviewEvent) {
+		self.graph_events.push(event);
+		self.graph_dirty = true;
+	}
+
+	/// Draw the live graph again. The browser redraws as fast as it can, so
+	/// the graph is rebuilt on a timer rather than once per event or per
+	/// frame.
+	pub(super) fn refresh_graph(&mut self) {
+		if !self.graph_dirty {
+			return;
+		}
+		let now = Instant::now();
+		if let Some(drawn_at) = self.graph_drawn_at
+			&& now.duration_since(drawn_at) < GRAPH_REDRAW_INTERVAL
+		{
+			return;
+		}
+		self.live_graph = self.graph_events.view(GraphQuery::Top { n: 8 });
+		self.graph_dirty = false;
+		self.graph_drawn_at = Some(now);
+	}
+
+	pub(super) fn review_graph(&self) -> RelationshipGraph {
+		let Some(view) = self.analysis() else {
+			return RelationshipGraph::default();
+		};
+		let query = self
+			.selected_unit()
+			.and_then(|unit| {
+				unit.contributors
+					.iter()
+					.find(|contributor| !contributor.is_base_game)
+			})
+			.map(|contributor| GraphQuery::Ego {
+				mod_id: contributor.mod_id.clone(),
+			})
+			.unwrap_or(GraphQuery::Top { n: 8 });
+		relationship_graph_of_review_parts(&view.mods, &view.units, query)
 	}
 
 	pub(super) fn analyzed(&mut self, result: Result<AnalysisView, String>) {
@@ -2897,6 +2964,7 @@ max = 2
 				decision(unit_id, &path, "cost", "country_ideas/admin/idea_cost"),
 				decision(unit_id, &path, "name", "country_ideas/admin/idea_name"),
 			],
+			mods: Vec::new(),
 		}
 	}
 
@@ -3193,6 +3261,7 @@ max = 2
 			units: vec![unit.clone()],
 			conflicts: BTreeMap::from([(unit_id.to_string(), conflicts)]),
 			decisions: Vec::new(),
+			mods: Vec::new(),
 		};
 		let english = detail_string(&unit, &view, UiLanguage::En);
 		let hidden_lines = 20 - MAX_SNIPPET_LINES;

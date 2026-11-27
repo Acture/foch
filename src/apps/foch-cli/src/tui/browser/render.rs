@@ -1,7 +1,8 @@
 use foch::input::{BaseDataState, CurrentEu4Input, DetectedPlaysetMod};
 use foch::merge::{
 	ConflictLeaf, DecisionPoint, MergeAnalysisStage, MergeAnalysisStatus, MergeDisposition,
-	MergeProgress, MergeUnitKind, MergeUnitOutcome, UnitConflicts,
+	MergeProgress, MergeUnitKind, MergeUnitOutcome, RelationshipGraph, UnitConflicts,
+	render_relationship_graph,
 };
 use foch::plugin::UiLanguage;
 use ratatui::Frame;
@@ -309,7 +310,7 @@ fn draw_merge(frame: &mut Frame<'_>, app: &App, area: Rect) {
 			let elapsed = progress
 				.map(|progress| progress.elapsed)
 				.unwrap_or_else(|| started.elapsed());
-			draw_progress(frame, body, *progress, elapsed);
+			draw_progress(frame, app, body, *progress, elapsed);
 		}
 		(Phase::Reviewed(_), Screen::Review) => draw_review(frame, app, body),
 		_ => draw_input(frame, app, body),
@@ -770,21 +771,37 @@ fn draw_issues(frame: &mut Frame<'_>, app: &App, area: Rect) {
 
 fn draw_progress(
 	frame: &mut Frame<'_>,
+	app: &App,
 	area: Rect,
 	progress: Option<MergeProgress>,
 	elapsed: std::time::Duration,
 ) {
-	let popup = centered(area, 72, 13);
+	let graph_lines = relationship_lines(&app.live_graph);
+	let extra = (graph_lines.len() as u16).min(6);
+	let popup = centered(area, 72, 13 + extra);
 	let block = panel(" Analyzing every contributor ", ACCENT);
 	let inner = block.inner(popup);
 	frame.render_widget(block, popup);
-	let [gauge_area, _, stages_area, note_area] = Layout::vertical([
-		Constraint::Length(1),
-		Constraint::Length(1),
-		Constraint::Length(STAGES.len() as u16),
-		Constraint::Min(1),
-	])
-	.areas(inner);
+	let (gauge_area, stages_area, graph_area, note_area) = if extra == 0 {
+		let [gauge_area, _, stages_area, note_area] = Layout::vertical([
+			Constraint::Length(1),
+			Constraint::Length(1),
+			Constraint::Length(STAGES.len() as u16),
+			Constraint::Min(1),
+		])
+		.areas(inner);
+		(gauge_area, stages_area, None, note_area)
+	} else {
+		let [gauge_area, _, stages_area, graph_area, note_area] = Layout::vertical([
+			Constraint::Length(1),
+			Constraint::Length(1),
+			Constraint::Length(STAGES.len() as u16),
+			Constraint::Length(extra),
+			Constraint::Min(1),
+		])
+		.areas(inner);
+		(gauge_area, stages_area, Some(graph_area), note_area)
+	};
 
 	let (ratio, units) = match progress.and_then(|p| p.completed_units.zip(p.total_units)) {
 		Some((done, total)) if total > 0 => (
@@ -823,6 +840,18 @@ fn draw_progress(
 		})
 		.collect::<Vec<_>>();
 	frame.render_widget(Paragraph::new(stages), stages_area);
+	if let Some(graph_area) = graph_area {
+		frame.render_widget(
+			Paragraph::new(
+				graph_lines
+					.into_iter()
+					.take(extra as usize)
+					.collect::<Vec<_>>(),
+			)
+			.wrap(Wrap { trim: false }),
+			graph_area,
+		);
+	}
 	frame.render_widget(
 		Paragraph::new(Line::from(vec![
 			Span::styled(
@@ -841,8 +870,21 @@ fn draw_review(frame: &mut Frame<'_>, app: &App, area: Rect) {
 	let Some(view) = app.analysis() else {
 		return;
 	};
-	let [summary_area, main] =
-		Layout::vertical([Constraint::Length(4), Constraint::Min(3)]).areas(area);
+	let graph = app.review_graph();
+	let graph_lines = relationship_lines(&graph);
+	let (summary_area, graph_area, main) = if graph_lines.is_empty() {
+		let [summary_area, main] =
+			Layout::vertical([Constraint::Length(4), Constraint::Min(3)]).areas(area);
+		(summary_area, None, main)
+	} else {
+		let [summary_area, graph_area, main] = Layout::vertical([
+			Constraint::Length(4),
+			Constraint::Length(5),
+			Constraint::Min(3),
+		])
+		.areas(area);
+		(summary_area, Some(graph_area), main)
+	};
 
 	let mut chips = vec![chip(
 		format!("0 all {}", view.summary.total),
@@ -904,6 +946,17 @@ fn draw_review(frame: &mut Frame<'_>, app: &App, area: Rect) {
 		summary_area,
 	);
 	record(app, |hit| hit.summary = summary_area);
+	if let Some(graph_area) = graph_area {
+		frame.render_widget(
+			Paragraph::new(graph_lines.into_iter().take(3).collect::<Vec<_>>())
+				.wrap(Wrap { trim: false })
+				.block(panel(
+					format!(" Relationships · {} ", graph.edges.len()),
+					DIM,
+				)),
+			graph_area,
+		);
+	}
 
 	let [list_area, detail_area] =
 		Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).areas(main);
@@ -1843,6 +1896,26 @@ fn short_disposition(disposition: MergeDisposition) -> &'static str {
 		MergeDisposition::EngineFailure => "FAIL",
 		MergeDisposition::Deferred => "DEFER",
 	}
+}
+
+fn relationship_lines(graph: &RelationshipGraph) -> Vec<Line<'static>> {
+	let rendered = render_relationship_graph(graph);
+	if rendered.is_empty() {
+		return Vec::new();
+	}
+	rendered
+		.lines()
+		.enumerate()
+		.map(|(index, text)| {
+			let color = graph
+				.edges
+				.get(index.saturating_sub(1))
+				.filter(|_| index > 0)
+				.map(|edge| disposition_color(edge.worst))
+				.unwrap_or(DIM);
+			Line::from(Span::styled(text.to_string(), Style::new().fg(color)))
+		})
+		.collect()
 }
 
 fn disposition_color(disposition: MergeDisposition) -> Color {

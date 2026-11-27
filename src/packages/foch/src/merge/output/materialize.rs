@@ -39,6 +39,7 @@ use crate::merge::analyze::{
 };
 use crate::merge::backend::{GumtreePcsNwayBackend, MergeBackend};
 use crate::merge::conflict_view::ConflictView;
+use crate::merge::events::ReviewEvent;
 use crate::merge::model::ExternalFileResolution;
 use crate::merge::model::VanillaBaseMode;
 use crate::merge::review::{MergeDisposition, MergeReview, PlaysetProvenance, UnitOutcomeLedger};
@@ -119,6 +120,30 @@ pub(crate) struct MaterializeOutput<'a> {
 pub(crate) struct MaterializedMerge {
 	pub report: MergeReport,
 	pub review: MergeReview,
+}
+
+fn publish_review(
+	review: &mut UnitOutcomeLedger,
+	progress: Option<(&dyn ProgressObserver, Instant)>,
+) {
+	if let Some((observer, _)) = progress {
+		review.publish_with(&mut |event| observer.review_event(event));
+	}
+}
+
+fn finish_recorded_review(
+	review: UnitOutcomeLedger,
+	mod_display_names: &HashMap<String, String>,
+	report: &MergeReport,
+	playset: PlaysetProvenance,
+	progress: Option<(&dyn ProgressObserver, Instant)>,
+) -> Result<MergeReview, MergeError> {
+	let mut publish = |event: &ReviewEvent| {
+		if let Some((observer, _)) = progress {
+			observer.review_event(event);
+		}
+	};
+	review.finish_recording(mod_display_names, report, playset, &mut publish)
 }
 
 impl Default for MergeMaterializeOptions {
@@ -312,6 +337,7 @@ pub(crate) fn materialize_with_adaptations(
 	} = output;
 	let mut report = MergeReport::default();
 	let mut review = UnitOutcomeLedger::from_plan(&plan)?;
+	publish_review(&mut review, progress);
 	let profile = eu4();
 	report.unsupported_input_count = plan.strategies.manual_conflict;
 	report.definition_module_count = plan
@@ -338,7 +364,13 @@ pub(crate) fn materialize_with_adaptations(
 			.map(|err| err.message.clone())
 			.or_else(|| plan.fatal_errors.first().cloned());
 		write_clean_metadata_only(out_dir, &plan, &report)?;
-		let review = review.finish(&HashMap::new(), &report, PlaysetProvenance::default())?;
+		let review = finish_recorded_review(
+			review,
+			&HashMap::new(),
+			&report,
+			PlaysetProvenance::default(),
+			progress,
+		)?;
 		return Ok(MaterializedMerge { report, review });
 	}
 	if options.backend.profile().validate_semantic_units {
@@ -492,6 +524,7 @@ pub(crate) fn materialize_with_adaptations(
 					Vec::new(),
 				));
 			review.resolve(entry, MergeDisposition::NeedsUserChoice, reason, None, [])?;
+			publish_review(&mut review, progress);
 			materialize_progress.tick();
 			return Ok(());
 		}
@@ -503,6 +536,7 @@ pub(crate) fn materialize_with_adaptations(
 			&entries[index],
 			analysis,
 		)?;
+		publish_review(&mut review, progress);
 		materialize_progress.tick();
 		Ok(())
 	};
@@ -532,6 +566,7 @@ pub(crate) fn materialize_with_adaptations(
 		&mut review,
 		&mut report,
 	)?;
+	publish_review(&mut review, progress);
 	// Only the default backend reads an isolated definition as unchanged; any
 	// other would have read its absence as a deletion.
 	let keep_with_force =
@@ -545,6 +580,7 @@ pub(crate) fn materialize_with_adaptations(
 		&mut review,
 		&mut report,
 	)?;
+	publish_review(&mut review, progress);
 	let UnitOutputs {
 		generated_paths,
 		mut counted_generated_paths,
@@ -562,7 +598,9 @@ pub(crate) fn materialize_with_adaptations(
 		&mut report,
 	)?;
 	review.mark_output_pruned(&prune_result.pruned_paths)?;
+	publish_review(&mut review, progress);
 	record_source_repairs(&input, &plan, out_dir, &mut review, &mut report)?;
+	publish_review(&mut review, progress);
 	let committed_module_replacements = reconcile_surviving_output_facts(
 		&plan,
 		&prune_result,
@@ -682,7 +720,7 @@ pub(crate) fn materialize_with_adaptations(
 		write_metadata_only(out_dir, &plan, &report)
 	})?;
 	let review = stage("finish_review", || {
-		review.finish(&mod_display_names, &report, playset)
+		finish_recorded_review(review, &mod_display_names, &report, playset, progress)
 	})?;
 	// The frozen input holds every parsed source document.
 	crate::platform::memory::release_in_background(input);
@@ -3165,6 +3203,14 @@ impl<'a> MaterializeProgress<'a> {
 				completed_units: Some(self.current as u64),
 				total_units: Some(self.total as u64),
 				elapsed: started.elapsed(),
+			});
+			// The same count as a review event, so a journal records the run's
+			// progress even when nothing reads the legacy progress channel.
+			observer.review_event(&ReviewEvent::Progress {
+				stage: MergeAnalysisStage::SemanticMerge,
+				completed: false,
+				completed_units: Some(self.current as u64),
+				total_units: Some(self.total as u64),
 			});
 		}
 		let last_ms = self.last_tick.elapsed().as_millis();

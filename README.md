@@ -194,7 +194,7 @@ Run `foch <command> --help` for authoritative flags and examples.
 | `foch input inspect [INPUT_SOURCE]` | Show the game root and ordered mod inputs Foch will use (`--format json` supported without `INPUT_SOURCE`). |
 | `foch input repair` | List current-playset Workshop mods that cannot be analyzed and, with `--open`, open their Steam Workshop pages to resubscribe. |
 | `foch check [INPUT_SOURCE]` | Parse and semantically validate a playset or mod. Supports linter-style syntax repair previews (`--diff`), fixes (`--fix`, `--unsafe-fixes`, `--patch-mod DIR`, `--in-place`), and backup restore (`--restore BACKUP_DIR`). |
-| `foch merge [INPUT_SOURCE] --out <DIR>` | Analyze and review a deterministic semantic merge; commit only after TTY confirmation or `--confirm` (`--non-interactive`, `--review-all`, `--review-json`, `--force`, `--provenance`, `--exclude`). |
+| `foch merge [INPUT_SOURCE] --out <DIR>` | Analyze and review a deterministic semantic merge; commit only after TTY confirmation or `--confirm` (`--non-interactive`, `--review-all`, `--review-json`, `--graph-json`, `--graph-focus`, `--graph-top`, `--force`, `--provenance`, `--exclude`). |
 | `foch test [PATH]` | Collect, compile (`--no-run`), model (`--offline`), or execute (`--with-plugins`, `--isolate`) comment-based `#test` event tests and `tests/` suites. |
 | `foch graph [INPUT_SOURCE] --out <DIR>` | Export call, definition-dependency, module, mod-dependency, and semantic family graphs (`json`, `dot`, `both`). |
 | `foch simplify [INPUT_SOURCE] --target <MOD> --out <DIR>` | Write a separate copy of a target mod with base-equivalent definitions removed. |

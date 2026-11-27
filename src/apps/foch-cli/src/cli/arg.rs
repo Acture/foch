@@ -470,6 +470,23 @@ pub struct MergeArgs {
 	/// never written inside --out, a source mod or the game installation.
 	#[arg(long, value_name = "PATH")]
 	pub review_json: Option<PathBuf>,
+
+	/// Write the relationship graph, built from the same review events as
+	/// `--review-json`, to this file. It follows the same refusal rules and
+	/// is never written inside --out, a source mod, or the game installation.
+	#[arg(long, value_name = "PATH")]
+	pub graph_json: Option<PathBuf>,
+
+	/// Draw the one-hop neighborhood of this mod id instead of the most
+	/// conflicted mods. Requires `--graph-json`. When both this and
+	/// `--graph-top` are set, this wins.
+	#[arg(long, value_name = "MOD")]
+	pub graph_focus: Option<String>,
+
+	/// How many mods the exported graph keeps, most conflicted first.
+	/// Requires `--graph-json`. Omitted means 12.
+	#[arg(long, value_name = "N")]
+	pub graph_top: Option<usize>,
 }
 
 impl MergeArgs {
@@ -517,6 +534,17 @@ impl MergeArgs {
 		if let Some(path) = &self.review_json {
 			args.push("--review-json".to_string());
 			args.push(path.display().to_string());
+		}
+		if let Some(path) = &self.graph_json {
+			args.push("--graph-json".to_string());
+			args.push(path.display().to_string());
+			if let Some(focus) = &self.graph_focus {
+				args.push("--graph-focus".to_string());
+				args.push(focus.clone());
+			} else if let Some(top) = self.graph_top {
+				args.push("--graph-top".to_string());
+				args.push(top.to_string());
+			}
 		}
 		for name in &self.exclude {
 			args.push("--exclude".to_string());
@@ -938,6 +966,42 @@ mod tests {
 		assert!(IgnoreDepArg::from_str("3378403419").is_err());
 		assert!(IgnoreDepArg::from_str("3378403419:1999055990:extra").is_err());
 		assert!(IgnoreDepArg::from_str("3378403419:").is_err());
+	}
+
+	#[test]
+	fn merge_command_accepts_graph_json_flags() {
+		let cli = FochCli::try_parse_from([
+			"foch",
+			"merge",
+			"playlist.json",
+			"--out",
+			"merged",
+			"--graph-json",
+			"graph.json",
+			"--graph-focus",
+			"111",
+			"--graph-top",
+			"4",
+		])
+		.expect("parse cli");
+		let FochCliCommands::Merge(args) = cli.command.expect("subcommand") else {
+			panic!("expected merge command");
+		};
+		assert_eq!(args.graph_json, Some(PathBuf::from("graph.json")));
+		assert_eq!(args.graph_focus.as_deref(), Some("111"));
+		assert_eq!(args.graph_top, Some(4));
+		let rendered = args.command_line();
+		assert!(
+			rendered
+				.windows(2)
+				.any(|pair| pair == ["--graph-json", "graph.json"])
+		);
+		assert!(
+			rendered
+				.windows(2)
+				.any(|pair| pair == ["--graph-focus", "111"])
+		);
+		assert!(!rendered.iter().any(|arg| arg == "--graph-top"));
 	}
 
 	#[test]

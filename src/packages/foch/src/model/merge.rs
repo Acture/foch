@@ -12,6 +12,9 @@ pub const MERGE_PLAN_ARTIFACT_PATH: &str = ".foch/foch-merge-plan.json";
 pub const MERGE_REPORT_ARTIFACT_PATH: &str = ".foch/foch-merge-report.json";
 pub const MERGE_PROVENANCE_ARTIFACT_PATH: &str = ".foch/foch-provenance.json";
 pub const MERGE_TRACE_ARTIFACT_PATH: &str = ".foch/foch-merge-trace.json";
+/// Review event stream committed with the merge. It restates the review; it
+/// is not a loadable game file and it does not change merged mod bytes.
+pub const MERGE_REVIEW_EVENTS_ARTIFACT_PATH: &str = ".foch/foch-review-events.json";
 
 /// Definition provenance bound to the exact bytes of a generated merge output.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -379,6 +379,7 @@ normalizes or modifies source inputs.
   .foch/
     foch-merge-plan.json
     foch-merge-report.json
+    foch-review-events.json
     foch-provenance.json      # only when requested
     foch-merge-trace.json     # only when requested
 ```
@@ -387,7 +388,37 @@ normalizes or modifies source inputs.
 classification used by analysis; its name is an artifact compatibility
 contract, not a separate command. `foch-merge-report.json` records status,
 validation, backend/scope/base attestation, ordered product-input identity,
-withheld units, and handler outcomes.
+withheld units, and handler outcomes. `foch-review-events.json` is the review
+event stream for that commit. The same stream is also kept under the Foch data
+directory, one directory per frozen input identity and run, with a lock and a
+bounded number of retained runs. Neither copy changes the merged mod's bytes.
+
+## Review event stream
+
+One stream carries the progress of an analysis, the outcome of every review
+unit, the revisions that follow a unit (a withheld transformation, a note, an
+attached conflict, a pruned cross-file duplicate), the output validation
+counts, and the finished review's inputs. Replaying the stream rebuilds the
+`MergeReview` exactly, so a consumer can render or audit a run from the events
+alone. The stream is a view of the merge: it never changes what the merge
+writes.
+
+Progress arrives while the analysis runs. The units arrive in plan order even
+when workers resolve them out of order. The stream is written to the Foch data
+directory while the analysis runs, so an interrupted run still leaves the
+progress it made, and it is written into the committed tree with the merge.
+
+## Relationship graph
+
+The relationship graph is read from the same event stream. Its nodes are the
+playset's mods in load order, with the base game last; an edge joins two mods
+that contribute to the same review unit and carries how many units they share
+and the worst disposition among them. A large playset is not drawn whole: the
+graph keeps either one mod's neighbours, one hop out, or the `n` mods with the
+worst incident disposition. `foch merge --graph-json PATH` writes that graph,
+the same one the browser draws, with `--graph-focus MOD` or `--graph-top N`
+choosing the neighbourhood. The graph file is never written inside `--out`, in
+a source mod, or in the game installation.
 
 Provenance output is opt-in. When disabled, it must not perturb ordinary
 emitted bytes.

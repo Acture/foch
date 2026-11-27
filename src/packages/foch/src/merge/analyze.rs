@@ -5,11 +5,15 @@ use super::commit::{
 };
 use super::conflict_handler::ConflictHandler;
 use super::error::{MergeError, MergeErrorSubject};
+use super::events::{
+	REVIEW_RUN_RETENTION, ReviewEvent, ReviewJournal, ReviewStream, journal_enabled,
+	new_review_run_identity,
+};
 use super::materialize::{
 	MaterializeOutput, MergeMaterializeOptions, freeze_path_plan, materialize_with_adaptations,
 };
 use super::output::artifact_tree::AnalyzedArtifactTree;
-use super::review::{MergeReview, MergeReviewSummary, MergeUnitOutcome};
+use super::review::{MergeReview, MergeReviewSummary, MergeUnitOutcome, review_unit_id};
 use super::timing::stage;
 use crate::game::eu4::base::snapshot::{InstalledBaseSnapshotIdentity, is_base_game_mod_id};
 use crate::game::eu4::script::emit::EmitOptions;
@@ -29,13 +33,14 @@ use crate::model::{
 };
 use crate::playset::descriptor::{descriptor_path_text, escape_descriptor_value};
 use crate::project::{AppliedDepOverride, Project, ResolutionDecision, ResolutionMap};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -92,7 +97,8 @@ pub enum MergeAnalysisStatus {
 	Blocked,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MergeAnalysisStage {
 	Inventory,
 	ResolveInput,
@@ -112,6 +118,10 @@ pub struct MergeProgress {
 
 pub trait ProgressObserver: Send + Sync {
 	fn update(&self, progress: MergeProgress);
+
+	/// A review event. The default ignores it, so existing observers keep
+	/// working. Events are a view of the review; they do not change output.
+	fn review_event(&self, _event: &ReviewEvent) {}
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -266,6 +276,7 @@ pub struct AnalyzedMerge {
 	pub(super) product_input_commit_guard: Option<ProductInputCommitGuard>,
 	pub(super) prior_output_guard: Option<PriorOutputGuard>,
 	pub(super) review: MergeReview,
+	pub(super) review_events: ReviewStream,
 	source_roots: Vec<PathBuf>,
 }
 
@@ -314,6 +325,11 @@ impl AnalyzedMerge {
 	pub fn review(&self) -> &MergeReview {
 		&self.review
 	}
+
+	/// The event stream that replays to [`Self::review`].
+	pub fn review_events(&self) -> &ReviewStream {
+		&self.review_events
+	}
 }
 
 fn analyze_merge_with_backend_and_observer(
@@ -323,6 +339,8 @@ fn analyze_merge_with_backend_and_observer(
 	progress: &dyn ProgressObserver,
 	cancellation: &CancellationToken,
 ) -> Result<AnalyzedMerge, MergeError> {
+	let collector = CollectingObserver::new(progress);
+	let progress: &dyn ProgressObserver = &collector;
 	let analysis_started = Instant::now();
 	cancellation.check()?;
 	notify_progress(
@@ -528,7 +546,7 @@ fn analyze_merge_with_backend_and_observer(
 			transforms,
 			source_roots,
 		},
-		progress,
+		&collector,
 		cancellation,
 		analysis_started,
 	)
@@ -536,7 +554,7 @@ fn analyze_merge_with_backend_and_observer(
 
 fn complete_merge_analysis(
 	pending: PendingAnalysis,
-	progress: &dyn ProgressObserver,
+	collector: &CollectingObserver<'_>,
 	cancellation: &CancellationToken,
 	analysis_started: Instant,
 ) -> Result<AnalyzedMerge, MergeError> {
@@ -555,6 +573,14 @@ fn complete_merge_analysis(
 		transforms,
 		source_roots,
 	} = pending;
+	attach_review_journal(
+		collector,
+		&plan,
+		&options,
+		&transforms,
+		base_snapshot_commit_guard.as_ref(),
+	);
+	let progress: &dyn ProgressObserver = collector;
 
 	let final_out_dir = options.out_dir.clone();
 	let prior_out_dir = final_out_dir.is_dir().then_some(final_out_dir.as_path());
@@ -668,6 +694,15 @@ fn complete_merge_analysis(
 		);
 	}
 	cancellation.check()?;
+	progress.review_event(&ReviewEvent::Validation {
+		fatal_errors: report.validation.fatal_errors,
+		strict_findings: report.validation.strict_findings,
+		advisory_findings: report.validation.advisory_findings,
+		parse_errors: report.validation.parse_errors,
+		unresolved_references: report.validation.unresolved_references,
+		missing_localisation: report.validation.missing_localisation,
+		patches: Vec::new(),
+	});
 	let execution = merge_execution_result(report);
 	stage("write_merge_report", || {
 		write_merge_report_artifact(&staging_dir, &execution.report)
@@ -715,6 +750,7 @@ fn complete_merge_analysis(
 		product_input_commit_guard,
 		prior_output_guard,
 		review,
+		review_events: ReviewStream::new(collector.take_events()),
 		source_roots,
 	})
 }
@@ -734,6 +770,125 @@ fn notify_progress(
 		total_units,
 		elapsed: started.elapsed(),
 	});
+	observer.review_event(&ReviewEvent::Progress {
+		stage,
+		completed,
+		completed_units,
+		total_units,
+	});
+}
+
+struct CollectingState {
+	events: Vec<ReviewEvent>,
+	journal: Option<ReviewJournal>,
+	journal_warned: bool,
+}
+
+struct CollectingObserver<'a> {
+	inner: &'a dyn ProgressObserver,
+	state: Mutex<CollectingState>,
+}
+
+impl<'a> CollectingObserver<'a> {
+	fn new(inner: &'a dyn ProgressObserver) -> Self {
+		Self {
+			inner,
+			state: Mutex::new(CollectingState {
+				events: Vec::new(),
+				journal: None,
+				journal_warned: false,
+			}),
+		}
+	}
+
+	fn attach(&self, mut journal: ReviewJournal) {
+		let mut state = self
+			.state
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner());
+		for event in &state.events {
+			if let Err(error) = journal.append(event) {
+				if !state.journal_warned {
+					eprintln!("[foch] review event journal stopped: {error}");
+					state.journal_warned = true;
+				}
+				return;
+			}
+		}
+		state.journal = Some(journal);
+	}
+
+	fn take_events(&self) -> Vec<ReviewEvent> {
+		let mut state = self
+			.state
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner());
+		if let Some(journal) = state.journal.take()
+			&& let Err(error) = journal.finish()
+		{
+			eprintln!("[foch] review event journal could not record completion: {error}");
+		}
+		std::mem::take(&mut state.events)
+	}
+}
+
+impl ProgressObserver for CollectingObserver<'_> {
+	fn update(&self, progress: MergeProgress) {
+		self.inner.update(progress);
+	}
+
+	fn review_event(&self, event: &ReviewEvent) {
+		{
+			let mut state = self
+				.state
+				.lock()
+				.unwrap_or_else(|poisoned| poisoned.into_inner());
+			state.events.push(event.clone());
+			if let Some(journal) = state.journal.as_mut()
+				&& let Err(error) = journal.append(event)
+			{
+				state.journal = None;
+				if !state.journal_warned {
+					eprintln!("[foch] review event journal stopped: {error}");
+					state.journal_warned = true;
+				}
+			}
+		}
+		self.inner.review_event(event);
+	}
+}
+
+fn attach_review_journal(
+	collector: &CollectingObserver<'_>,
+	plan: &MergePlanResult,
+	options: &MergeAnalysisOptions,
+	transforms: &super::transform::TransformPlan,
+	base_snapshot: Option<&BaseSnapshotCommitGuard>,
+) {
+	if !journal_enabled() {
+		return;
+	}
+	let Ok(unit_ids) = plan
+		.paths
+		.iter()
+		.map(review_unit_id)
+		.collect::<Result<Vec<_>, _>>()
+	else {
+		return;
+	};
+	let fingerprint = transforms.fingerprint(options.playset_fingerprint.as_deref());
+	let base_label = base_snapshot
+		.map(|guard| guard.identity.as_label())
+		.unwrap_or_default();
+	let identity = new_review_run_identity(fingerprint.as_deref(), &base_label, &unit_ids);
+	match ReviewJournal::open(
+		&crate::game::eu4::base::snapshot::data_root(),
+		&identity,
+		REVIEW_RUN_RETENTION,
+	) {
+		Ok(journal) => collector.attach(journal),
+		Err(error) => eprintln!("[foch] review event journal skipped: {error}"),
+	}
 }
 
 fn merge_execution_attestation(
@@ -1742,6 +1897,220 @@ mod tests {
 		for progress in updates.iter().filter(|progress| progress.completed) {
 			assert_eq!(progress.completed_units, progress.total_units);
 		}
+	}
+
+	struct CountingReviewObserver {
+		events: AtomicU64,
+	}
+
+	impl ProgressObserver for CountingReviewObserver {
+		fn update(&self, _progress: MergeProgress) {}
+
+		fn review_event(&self, _event: &ReviewEvent) {
+			self.events.fetch_add(1, Ordering::Relaxed);
+		}
+	}
+
+	fn passthrough_options(out_dir: PathBuf) -> MergeAnalysisOptions {
+		MergeAnalysisOptions {
+			out_dir,
+			include_game_base: false,
+			include_base: false,
+			gui_scroll_merge: false,
+			force: false,
+			strict: true,
+			ignore_replace_path: false,
+			dep_overrides: Vec::new(),
+			resolution_config_path: None,
+			interactive_conflict_handler: None,
+			interactive_resolution_config_path: None,
+			playset_fingerprint: None,
+			provenance: false,
+			merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
+			retained_paths: None,
+		}
+	}
+
+	/// Module time and the plan's `generated_at` are wall-clock, and
+	/// `descriptor.mod` names the output directory. Everything else in the
+	/// committed tree, including the review-event sidecar, must match across
+	/// observers.
+	fn committed_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+		let needles = output_path_needles(root);
+		fn walk(
+			root: &Path,
+			dir: &Path,
+			needles: &[Vec<u8>],
+			out: &mut BTreeMap<PathBuf, Vec<u8>>,
+		) {
+			for entry in fs::read_dir(dir).expect("read committed tree") {
+				let path = entry.expect("read committed entry").path();
+				if path.is_dir() {
+					walk(root, &path, needles, out);
+					continue;
+				}
+				let relative = path
+					.strip_prefix(root)
+					.expect("entry below the commit root")
+					.to_path_buf();
+				let mut bytes = fs::read(&path).expect("read committed file");
+				for needle in needles {
+					replace_bytes(&mut bytes, needle, b"<out>");
+				}
+				if relative == Path::new(MERGE_REPORT_ARTIFACT_PATH) {
+					bytes = without_json_field(&bytes, "definition_module_elapsed_ms");
+				} else if relative == Path::new(crate::model::MERGE_PLAN_ARTIFACT_PATH) {
+					bytes = without_json_field(&bytes, "generated_at");
+				}
+				out.insert(relative, bytes);
+			}
+		}
+		let mut out = BTreeMap::new();
+		walk(root, root, &needles, &mut out);
+		out
+	}
+
+	fn without_json_field(bytes: &[u8], field: &str) -> Vec<u8> {
+		let mut value: serde_json::Value =
+			serde_json::from_slice(bytes).expect("parse json artifact");
+		let removed = value
+			.as_object_mut()
+			.expect("artifact is an object")
+			.remove(field);
+		assert!(removed.is_some(), "artifact records {field}");
+		serde_json::to_vec(&value).expect("serialize artifact")
+	}
+
+	fn output_path_needles(root: &Path) -> Vec<Vec<u8>> {
+		let mut texts = BTreeSet::new();
+		let mut add = |text: String| {
+			if text.is_empty() {
+				return;
+			}
+			texts.insert(text.replace('\\', "/"));
+			texts.insert(text);
+		};
+		add(root.display().to_string());
+		if let Ok(canonical) = root.canonicalize() {
+			let display = canonical.display().to_string();
+			add(display.trim_start_matches(r"\\?\").to_string());
+			add(display);
+		}
+		let mut needles = texts
+			.into_iter()
+			.map(|text| text.into_bytes())
+			.collect::<Vec<_>>();
+		needles.sort_by_key(|needle| std::cmp::Reverse(needle.len()));
+		needles
+	}
+
+	fn replace_bytes(bytes: &mut Vec<u8>, from: &[u8], to: &[u8]) {
+		if from.is_empty() || !bytes.windows(from.len()).any(|window| window == from) {
+			return;
+		}
+		let mut rewritten = Vec::with_capacity(bytes.len());
+		let mut index = 0;
+		while index < bytes.len() {
+			if bytes[index..].starts_with(from) {
+				rewritten.extend_from_slice(to);
+				index += from.len();
+			} else {
+				rewritten.push(bytes[index]);
+				index += 1;
+			}
+		}
+		*bytes = rewritten;
+	}
+
+	fn assert_same_committed_tree(left_root: &Path, right_root: &Path) {
+		let left = committed_tree(left_root);
+		let right = committed_tree(right_root);
+		assert_eq!(
+			left.keys().collect::<Vec<_>>(),
+			right.keys().collect::<Vec<_>>(),
+			"committed file lists differ"
+		);
+		for key in left.keys() {
+			if left[key] != right[key] {
+				panic!(
+					"committed file {key:?} differs\n--- left\n{}\n--- right\n{}",
+					String::from_utf8_lossy(&left[key]),
+					String::from_utf8_lossy(&right[key])
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn review_event_replay_matches_and_sidecar_bytes_are_stable() {
+		let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+			.join("tests/fixtures/playsets/eu4_minimal_passthrough");
+		let request =
+			InputRequest::from_playset_path(fixture.join("dlc_load.json"), Config::default());
+		let temp = tempfile::TempDir::new().expect("temp dir");
+		let noop_out = temp.path().join("noop");
+		let analyzed = analyze_merge(
+			request.clone(),
+			passthrough_options(noop_out.clone()),
+			&NoopProgressObserver,
+			&CancellationToken::new(),
+		)
+		.expect("analyze merge");
+		let replayed = crate::merge::replay_review(analyzed.review_events().events.as_slice())
+			.expect("replay review");
+		assert_eq!(replayed, *analyzed.review());
+		assert!(analyzed.review_events().events.iter().any(
+			|event| matches!(event, ReviewEvent::Validation { patches, .. } if patches.is_empty())
+		));
+		// The units arrive in plan order, whatever order the workers
+		// resolved them in.
+		let mut last_index = None;
+		for event in &analyzed.review_events().events {
+			let ReviewEvent::Unit { index, .. } = event else {
+				continue;
+			};
+			assert!(
+				last_index.is_none_or(|last| *index > last),
+				"the units are not in plan order: {index} after {last_index:?}"
+			);
+			last_index = Some(*index);
+		}
+		assert!(last_index.is_some(), "the run resolved no unit");
+		assert!(
+			!noop_out.exists(),
+			"analysis must not touch the output path"
+		);
+		analyzed
+			.commit(CommitAuthorization::EmptyTargetOnly)
+			.expect("commit analyzed merge");
+
+		let counter = CountingReviewObserver {
+			events: AtomicU64::new(0),
+		};
+		let counted_out = temp.path().join("counted");
+		let analyzed = analyze_merge(
+			request,
+			passthrough_options(counted_out.clone()),
+			&counter,
+			&CancellationToken::new(),
+		)
+		.expect("analyze merge with a counting observer");
+		assert!(counter.events.load(Ordering::Relaxed) > 0);
+		assert_eq!(
+			crate::merge::replay_review(analyzed.review_events().events.as_slice())
+				.expect("replay counted review"),
+			*analyzed.review()
+		);
+		analyzed
+			.commit(CommitAuthorization::EmptyTargetOnly)
+			.expect("commit counted merge");
+
+		let sidecar = Path::new(crate::model::MERGE_REVIEW_EVENTS_ARTIFACT_PATH);
+		assert!(
+			noop_out.join(sidecar).is_file(),
+			"sidecar commits with the tree"
+		);
+		assert_same_committed_tree(&noop_out, &counted_out);
 	}
 
 	#[test]

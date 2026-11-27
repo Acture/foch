@@ -1,6 +1,7 @@
 use crate::model::GamePathBuf;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CandidateView {
 	pub mod_id: String,
 	pub mod_display_name: String,
@@ -9,7 +10,7 @@ pub struct CandidateView {
 	pub candidate_rendered: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConflictView {
 	/// The output file the conflict is in.
 	pub file_path: GamePathBuf,

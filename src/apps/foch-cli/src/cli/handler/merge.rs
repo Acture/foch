@@ -9,9 +9,10 @@ use foch::merge::timing::{
 	MergeTimingEntry, TimingRecording, append_merge_timing, merge_timing_history_path, stage,
 };
 use foch::merge::{
-	AnalyzedMerge, CancellationToken, CommitAuthorization, ConflictHandler, InteractiveCliHandler,
-	MERGE_REVIEW_SCHEMA, MergeAnalysisOptions, MergeAnalysisStatus, MergeDisposition,
-	MergeUnitKind, NoopProgressObserver, analyze_merge,
+	AnalyzedMerge, CancellationToken, CommitAuthorization, ConflictHandler, GraphQuery,
+	InteractiveCliHandler, MERGE_REVIEW_SCHEMA, MergeAnalysisOptions, MergeAnalysisStatus,
+	MergeDisposition, MergeUnitKind, NoopProgressObserver, RELATIONSHIP_GRAPH_SCHEMA,
+	analyze_merge, relationship_graph_from_events,
 };
 use foch::model::{MERGE_REPORT_ARTIFACT_PATH, MergeReport, ProductInputManifest};
 use foch::playset::Playset;
@@ -65,6 +66,14 @@ fn run_merge(merge_args: &MergeArgs, config: Config) -> HandlerResult {
 	// Refuse a review path before the analysis it would follow.
 	if let Some(path) = &merge_args.review_json {
 		check_review_json_target(path, &merge_args.out)?;
+	}
+	if merge_args.graph_json.is_none()
+		&& (merge_args.graph_focus.is_some() || merge_args.graph_top.is_some())
+	{
+		return Err("--graph-focus and --graph-top require --graph-json".into());
+	}
+	if let Some(path) = &merge_args.graph_json {
+		check_graph_json_target(path, &merge_args.out)?;
 	}
 	let PreparedMerge { request, options } =
 		stage("prepare_merge", || prepare_merge(merge_args, config, None))?;
@@ -163,6 +172,9 @@ fn report_and_commit(
 	if let Some(path) = &merge_args.review_json {
 		write_review_json(&analyzed, path, &merge_args.out)?;
 	}
+	if let Some(path) = &merge_args.graph_json {
+		write_graph_json(&analyzed, merge_args, path)?;
+	}
 	let plan_exit_code = merge_plan_exit_code(analysis.plan());
 	if analysis.plan().has_fatal_errors() {
 		return Ok(plan_exit_code);
@@ -199,6 +211,95 @@ fn report_and_commit(
 		}
 	}
 	Ok(execution.exit_code)
+}
+
+fn write_graph_json(
+	analyzed: &AnalyzedMerge,
+	merge_args: &MergeArgs,
+	path: &Path,
+) -> io::Result<()> {
+	let destination = check_graph_json_target(path, &merge_args.out)?;
+	for root in analyzed.source_roots() {
+		if destination.starts_with(write_location(root)?) {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				format!(
+					"--graph-json {} is inside the read-only input {}; write the graph elsewhere",
+					path.display(),
+					root.display()
+				),
+			));
+		}
+	}
+	let query = if let Some(mod_id) = &merge_args.graph_focus {
+		GraphQuery::Ego {
+			mod_id: mod_id.clone(),
+		}
+	} else {
+		GraphQuery::Top {
+			n: merge_args.graph_top.unwrap_or(12),
+		}
+	};
+	let graph = relationship_graph_from_events(analyzed.review_events().events.as_slice(), query)
+		.map_err(|error| {
+		io::Error::new(
+			io::ErrorKind::InvalidData,
+			format!("could not build the relationship graph: {error}"),
+		)
+	})?;
+	let mut json = serde_json::to_vec_pretty(&graph).map_err(io::Error::other)?;
+	json.push(b'\n');
+	fs::write(&destination, json).map_err(|error| {
+		io::Error::new(
+			error.kind(),
+			format!(
+				"failed to write relationship graph {}: {error}",
+				path.display()
+			),
+		)
+	})?;
+	eprintln!("[foch] wrote relationship graph to {}", path.display());
+	Ok(())
+}
+
+fn check_graph_json_target(path: &Path, out_dir: &Path) -> io::Result<PathBuf> {
+	let destination = write_location(path)?;
+	if destination.starts_with(write_location(out_dir)?) {
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			format!(
+				"--graph-json {} is inside --out {}; write the graph outside the merge output",
+				path.display(),
+				out_dir.display()
+			),
+		));
+	}
+	match fs::read(&destination) {
+		Ok(bytes) => {
+			let is_graph = serde_json::from_slice::<serde_json::Value>(&bytes)
+				.ok()
+				.is_some_and(|value| {
+					value.get("schema").and_then(serde_json::Value::as_str)
+						== Some(RELATIONSHIP_GRAPH_SCHEMA)
+				});
+			if is_graph {
+				Ok(destination)
+			} else {
+				Err(io::Error::new(
+					io::ErrorKind::AlreadyExists,
+					format!(
+						"--graph-json {} is an existing file that is not a foch relationship graph; refusing to overwrite it",
+						path.display()
+					),
+				))
+			}
+		}
+		Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(destination),
+		Err(error) => Err(io::Error::new(
+			error.kind(),
+			format!("cannot check --graph-json {}: {error}", path.display()),
+		)),
+	}
 }
 
 fn write_review_json(analyzed: &AnalyzedMerge, path: &Path, out_dir: &Path) -> io::Result<()> {

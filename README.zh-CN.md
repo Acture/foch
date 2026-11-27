@@ -197,7 +197,7 @@ foch test ./my-mod --out ./test-results --timeout 300
 | `foch input inspect [INPUT_SOURCE]` | 显示 Foch 将使用的游戏路径与有序 Mod 输入（不传 `INPUT_SOURCE` 时支持 `--format json`）。 |
 | `foch input repair` | 列出当前播放集中无法分析的创意工坊 Mod；配合 `--open` 可在 Steam 中打开对应页面以便重新订阅修复。 |
 | `foch check [INPUT_SOURCE]` | 解析并语义检查播放集或 Mod。支持 Linter 风格的语法修复预览（`--diff`）、自动修复（`--fix`、`--unsafe-fixes`、`--patch-mod DIR`、`--in-place`）及备份还原（`--restore BACKUP_DIR`）。 |
-| `foch merge [INPUT_SOURCE] --out <DIR>` | 分析并审阅确定性语义合并结果；仅在终端确认或传入 `--confirm` 后提交写出（支持 `--non-interactive`、`--review-all`、`--review-json`、`--force`、`--provenance`、`--exclude`）。 |
+| `foch merge [INPUT_SOURCE] --out <DIR>` | 分析并审阅确定性语义合并结果；仅在终端确认或传入 `--confirm` 后提交写出（支持 `--non-interactive`、`--review-all`、`--review-json`、`--graph-json`、`--graph-focus`、`--graph-top`、`--force`、`--provenance`、`--exclude`）。 |
 | `foch test [PATH]` | 收集、编译（`--no-run`）、离线模拟（`--offline`）或真机运行（`--with-plugins`、`--isolate`）基于 `#test` 注释的事件测试与 `tests/` 测试套件。 |
 | `foch graph [INPUT_SOURCE] --out <DIR>` | 导出调用图、定义依赖图、模块划分、Mod 依赖图及内容族语义图（`json`、`dot`、`both`）。 |
 | `foch simplify [INPUT_SOURCE] --target <MOD> --out <DIR>` | 将目标 Mod 中与生效基础定义等价的冗余定义剔除，写出到独立目录。 |

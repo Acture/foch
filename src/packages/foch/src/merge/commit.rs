@@ -402,6 +402,12 @@ impl AnalyzedMerge {
 		stage("validate_transform_sources", || {
 			self.transform_source_guard.validate()
 		})?;
+		stage("review_event_sidecar", || {
+			super::events::write_review_event_sidecar(
+				transaction.staging_dir(),
+				&self.review_events,
+			)
+		})?;
 		if let Some(expected) = expected_replacement.as_ref() {
 			validate_replacement_target(&self.out_dir, expected)?;
 		}

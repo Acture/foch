@@ -3615,6 +3615,178 @@ fn merge_review_json_never_overwrites_an_input_or_writes_into_the_output() {
 	}
 }
 
+/// The merged mod's own files, without the `.foch/` metadata and the
+/// descriptor, whose text names the output directory.
+fn merged_content_bytes(out: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+	let mut tree = BTreeMap::new();
+	for entry in walkdir::WalkDir::new(out)
+		.into_iter()
+		.map(|entry| entry.expect("read merged tree"))
+		.filter(|entry| entry.file_type().is_file())
+	{
+		let path = entry.path();
+		let relative = path.strip_prefix(out).expect("entry below the output");
+		if relative.starts_with(".foch") || relative == Path::new(MERGED_MOD_DESCRIPTOR_PATH) {
+			continue;
+		}
+		tree.insert(
+			relative.to_path_buf(),
+			fs::read(path).expect("read merged file"),
+		);
+	}
+	tree
+}
+
+#[test]
+fn merge_graph_json_exports_the_review_graph_and_leaves_the_merged_bytes_alone() {
+	let tmp = TempDir::new().expect("temp dir");
+	let playlist_path = tmp.path().join("playlist.json");
+	let out_dir = tmp.path().join("merged-out");
+	stage_dag_genuine_conflict(
+		&playlist_path,
+		&tmp.path().join("9101"),
+		&tmp.path().join("9102"),
+		&tmp.path().join("9103"),
+	);
+	let review_path = tmp.path().join("review.json");
+	let graph_path = tmp.path().join("graph.json");
+	let run = |out: &Path, extra: &[&str]| {
+		let mut args = vec![
+			"merge",
+			path_text(&playlist_path),
+			"--out",
+			path_text(out),
+			"--no-game-base",
+			"--non-interactive",
+			"--review-json",
+			path_text(&review_path),
+		];
+		args.extend_from_slice(extra);
+		run_foch(&args, tmp.path())
+	};
+
+	// A focus without a graph has nothing to apply to.
+	let (code, _stdout, stderr) = run(&out_dir, &["--graph-focus", "9102"]);
+	assert_ne!(code, 0, "{stderr}");
+	assert!(stderr.contains("require --graph-json"), "{stderr}");
+
+	// The graph never lands inside the merge output.
+	let (code, _stdout, stderr) = run(
+		&out_dir,
+		&["--graph-json", path_text(&out_dir.join("graph.json"))],
+	);
+	assert_ne!(code, 0, "{stderr}");
+	assert!(stderr.contains("inside --out"), "{stderr}");
+	assert!(!out_dir.exists());
+
+	// An existing file that is not a graph is never overwritten.
+	let other_path = tmp.path().join("other.json");
+	fs::write(&other_path, b"{\"schema\":\"something.else\"}\n").expect("write other file");
+	let (code, _stdout, stderr) = run(&out_dir, &["--graph-json", path_text(&other_path)]);
+	assert_ne!(code, 0, "{stderr}");
+	assert!(stderr.contains("not a foch relationship graph"), "{stderr}");
+	assert_eq!(
+		fs::read(&other_path).expect("read other file"),
+		b"{\"schema\":\"something.else\"}\n"
+	);
+
+	// The export carries the same data the review holds.
+	let (code, stdout, stderr) = run(
+		&out_dir,
+		&[
+			"--confirm",
+			"--graph-json",
+			path_text(&graph_path),
+			"--graph-top",
+			"12",
+		],
+	);
+	assert_eq!(code, 0, "{stdout}\n{stderr}");
+	let graph = read_json_file(&graph_path);
+	assert_eq!(graph["schema"], "foch.relationship_graph.v1");
+	let review: foch::merge::MergeReview =
+		serde_json::from_slice(&fs::read(&review_path).expect("read review"))
+			.expect("decode review");
+	let expected = foch::merge::relationship_graph(&review, foch::merge::GraphQuery::Top { n: 12 });
+	assert_eq!(graph, serde_json::to_value(&expected).expect("graph json"));
+	assert!(
+		!graph["nodes"].as_array().expect("nodes").is_empty(),
+		"the graph names the mods that share units: {graph}"
+	);
+
+	// The focus names one mod and the mods that share a unit with it.
+	let focus_path = tmp.path().join("focus.json");
+	let (code, stdout, stderr) = run(
+		&tmp.path().join("merged-focus"),
+		&[
+			"--confirm",
+			"--graph-json",
+			path_text(&focus_path),
+			"--graph-focus",
+			"9102",
+		],
+	);
+	assert_eq!(code, 0, "{stdout}\n{stderr}");
+	let focus = read_json_file(&focus_path);
+	let focused = focus["nodes"]
+		.as_array()
+		.expect("nodes")
+		.iter()
+		.map(|node| node["mod_id"].as_str().expect("mod id"))
+		.collect::<Vec<_>>();
+	assert!(focused.contains(&"9102"), "{focus}");
+	for edge in focus["edges"].as_array().expect("edges") {
+		let left = edge["left"].as_str().expect("edge left");
+		let right = edge["right"].as_str().expect("edge right");
+		assert!(
+			left == "9102" || right == "9102",
+			"the focus keeps one hop: {edge}"
+		);
+	}
+
+	// The top keeps as many mods as it is asked for, no more.
+	let one_path = tmp.path().join("one.json");
+	let (code, stdout, stderr) = run(
+		&tmp.path().join("merged-one"),
+		&[
+			"--confirm",
+			"--graph-json",
+			path_text(&one_path),
+			"--graph-top",
+			"1",
+		],
+	);
+	assert_eq!(code, 0, "{stdout}\n{stderr}");
+	assert_eq!(
+		read_json_file(&one_path)["nodes"]
+			.as_array()
+			.expect("nodes")
+			.len(),
+		1
+	);
+
+	// The merged mod's own bytes do not depend on the export.
+	let without_graph_out = tmp.path().join("merged-without-graph");
+	let (code, stdout, stderr) = run_foch(
+		&[
+			"merge",
+			path_text(&playlist_path),
+			"--out",
+			path_text(&without_graph_out),
+			"--no-game-base",
+			"--non-interactive",
+			"--confirm",
+		],
+		tmp.path(),
+	);
+	assert_eq!(code, 0, "{stdout}\n{stderr}");
+	assert_eq!(
+		merged_content_bytes(&out_dir),
+		merged_content_bytes(&without_graph_out),
+		"the graph export changed the merged bytes"
+	);
+}
+
 #[test]
 fn merge_command_force_writes_placeholder_only_for_genuine_user_choice() {
 	let tmp = TempDir::new().expect("temp dir");

@@ -8,7 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crossterm::event::KeyEvent;
 use foch::game::eu4::base::snapshot::BaseBuildObserver;
 use foch::input::{Config, CurrentEu4Input, inspect_current_eu4_input};
-use foch::merge::{CancellationToken, MergeError, MergeProgress, ProgressObserver, analyze_merge};
+use foch::merge::{
+	CancellationToken, MergeError, MergeProgress, ProgressObserver, ReviewEvent, analyze_merge,
+};
 
 use super::app::{AnalysisView, App, AppCommand, Effect, Phase};
 use crate::cli::arg::MergeArgs;
@@ -90,6 +92,10 @@ enum WorkerMessage {
 		banner: Result<String, String>,
 		run_dir: Option<PathBuf>,
 	},
+	ReviewEvent {
+		generation: u64,
+		event: Box<ReviewEvent>,
+	},
 	BuildStage {
 		generation: u64,
 		name: String,
@@ -107,6 +113,13 @@ impl ProgressObserver for ChannelProgress {
 		let _ = self.tx.send(WorkerMessage::Progress {
 			generation: self.generation,
 			progress,
+		});
+	}
+
+	fn review_event(&self, event: &ReviewEvent) {
+		let _ = self.tx.send(WorkerMessage::ReviewEvent {
+			generation: self.generation,
+			event: Box::new(event.clone()),
 		});
 	}
 }
@@ -231,6 +244,7 @@ impl Session {
 			changed |= self.apply(message);
 			next = self.rx.try_recv().ok();
 		}
+		self.app.refresh_graph();
 		changed
 	}
 
@@ -305,6 +319,10 @@ impl Session {
 				self.busy = false;
 				self.cancellation = None;
 				self.app.analyzed(result.map(|view| *view));
+				true
+			}
+			WorkerMessage::ReviewEvent { generation, event } if generation == self.generation => {
+				self.app.review_event(&event);
 				true
 			}
 			_ => false,
