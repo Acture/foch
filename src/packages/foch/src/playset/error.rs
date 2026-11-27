@@ -17,6 +17,12 @@ pub struct ParseError {
 	pub kind: ParseErrorKind,
 	pub path: PathBuf,
 	pub message: String,
+	/// The kind of the I/O failure, when the failure was an I/O failure.
+	///
+	/// A refused file and an absent file are different facts, and a recovery
+	/// decision needs to tell them apart: only an absent file is a definite
+	/// absence, while a refused one says nothing about the mod.
+	pub io_kind: Option<std::io::ErrorKind>,
 }
 
 impl ParseError {
@@ -25,6 +31,7 @@ impl ParseError {
 			kind: ParseErrorKind::Io,
 			path,
 			message: source.to_string(),
+			io_kind: Some(source.kind()),
 		}
 	}
 
@@ -33,6 +40,7 @@ impl ParseError {
 			kind: ParseErrorKind::Format,
 			path,
 			message: message.into(),
+			io_kind: None,
 		}
 	}
 }

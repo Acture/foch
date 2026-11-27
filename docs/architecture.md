@@ -109,6 +109,36 @@ The analyzed EU4 base snapshot is the ancestor for supported structural merges.
 A missing base file is not an empty ancestor unless that content family has an
 explicit verified policy.
 
+### Recovery of a broken current input
+
+`src/packages/foch/src/input/recovery.rs` classifies every failure of the
+current input and lists the actions that are safe for it:
+
+- `missing_content` — the file or directory that must hold the mod is not
+  there.
+- `corrupt_metadata` — a file that must exist does exist, but does not parse:
+  a Workshop manifest or a launcher descriptor.
+- `permission_denied` — the operating system refuses access.
+- `unknown_provenance` — the evidence is ambiguous, or the failure is of a
+  kind Foch does not interpret.
+
+Every action carries its target and its scope, and a report keeps the
+original text of the failure. A read-only analysis and a "leave it out for
+this run" never write. A launcher entry is offered for removal only when the
+failure proves the entry is dead: a permission error and an ambiguity never
+offer one, because neither says the mod is gone.
+
+The launcher cleanup itself is a preview and a confirmation: the preview names
+the entry, the bytes that would change, and the backup that would keep the
+original ones; the write happens only when a caller confirms the previewed
+digest, replaces the file atomically, and leaves the original bytes in a
+backup that restores it. Nothing in the product applies it, so a launcher's
+`dlc_load.json` is never changed by an inspection.
+
+The Steam download paths are enumerated but not carried out: Foch does not
+verify Steam's download behavior, so it names them together with the
+conditions that reject them.
+
 ## Check, graph, and simplify
 
 `foch check` resolves an input, parses its documents through the EU4 layer,

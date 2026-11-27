@@ -2,6 +2,7 @@
 
 pub mod config;
 mod inspect;
+pub mod recovery;
 pub mod request;
 
 mod file_filter;
@@ -21,6 +22,14 @@ pub use inspect::{
 };
 pub(crate) use mod_snapshot::LoadedModSnapshot;
 pub use mod_snapshot::{CacheError, default_mod_snapshot_cache_dir};
+pub use recovery::{
+	LauncherCleanupConfirmation, LauncherCleanupError, LauncherCleanupOutcome,
+	LauncherCleanupPreview, RecoveryAction, RecoveryActionKind, RecoveryArtifact, RecoveryContext,
+	RecoveryKind, RecoveryPlan, RecoveryReport, RecoveryScope, RecoverySubject, RecoveryTarget,
+	apply_launcher_cleanup, classify_descriptor_error, classify_recovery, classify_workshop_error,
+	classify_workshop_installation, preview_launcher_cleanup, restore_launcher_playset,
+	workshop_error_artifact,
+};
 pub use request::{CheckOptions, InputRequest, InputSource};
 pub(crate) use resolve::{
 	InputInventory, InventoryOwner, ResolvedInput, ResolvedInputContributor,

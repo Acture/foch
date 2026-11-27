@@ -7,12 +7,19 @@ use crate::game::eu4::base::snapshot::{
 	InstalledBaseSnapshotIdentity, installed_base_snapshot_identity, resolve_game_root_and_version,
 };
 use crate::input::config::{Config, get_config_dir_path};
+use crate::input::recovery::{
+	RecoveryArtifact, RecoveryContext, RecoveryKind, RecoveryPlan, RecoverySubject,
+	classify_descriptor_error, classify_recovery, classify_workshop_error,
+	classify_workshop_installation, workshop_error_artifact,
+};
 use crate::input::request::InputRequest;
 use crate::playset::descriptor::load_descriptor;
 use crate::playset::steam::{
 	SteamId, SteamWorkshopCatalog, SteamWorkshopError, find_steam_root_path,
 };
-use crate::playset::{Playset, PlaysetEntry, default_dlc_load_path};
+use crate::playset::{
+	LauncherEntryOutcome, LauncherEntryState, Playset, PlaysetEntry, default_dlc_load_path,
+};
 
 const CURRENT_PLAYSET_NAME: &str = "Current EU4 playset";
 const GAME_NAME: &str = "Europa Universalis IV";
@@ -121,6 +128,10 @@ pub struct CurrentEu4Input {
 	pub playset: Option<DetectedPlayset>,
 	pub issues: Vec<InputReadinessIssue>,
 	pub recovery: Option<AvailableInputRecovery>,
+	/// What can be recovered from the failures of this input, and which
+	/// actions are safe for each of them.
+	#[serde(default)]
+	pub recovery_plan: RecoveryPlan,
 	#[serde(skip)]
 	prepared: Option<PreparedCurrentEu4Input>,
 }
@@ -172,6 +183,51 @@ enum PlaysetModClassification {
 	Usable,
 	Omittable,
 	Blocking,
+}
+
+/// Why one playset entry cannot be analyzed.
+struct ModFailure {
+	/// What Foch knows about the failure.
+	kind: RecoveryKind,
+	/// The artifact the failure is about.
+	artifact: RecoveryArtifact,
+	/// The original report of the failure.
+	detail: String,
+	/// Whether the playset can be analyzed without this entry.
+	classification: PlaysetModClassification,
+}
+
+/// The failure of a launcher entry whose own descriptor cannot be used.
+fn launcher_entry_failure(outcome: Option<&LauncherEntryOutcome>) -> Result<(), ModFailure> {
+	let Some(outcome) = outcome else {
+		return Ok(());
+	};
+	match &outcome.state {
+		LauncherEntryState::Read => Ok(()),
+		// The game skips an entry whose launcher descriptor is gone, so
+		// analysis omits it too instead of rejecting the playset.
+		LauncherEntryState::MissingDescriptor => Err(ModFailure {
+			kind: RecoveryKind::MissingContent,
+			artifact: RecoveryArtifact::LauncherDescriptor {
+				path: outcome.descriptor_path.clone(),
+			},
+			detail: format!(
+				"launcher descriptor {} does not exist; EU4 skips this entry",
+				outcome.descriptor_path.display()
+			),
+			classification: PlaysetModClassification::Omittable,
+		}),
+		// A descriptor that exists but cannot be read is not something the
+		// game is known to skip, so the entry still blocks the analysis.
+		LauncherEntryState::UnreadableDescriptor(error) => Err(ModFailure {
+			kind: classify_descriptor_error(error),
+			artifact: RecoveryArtifact::LauncherDescriptor {
+				path: outcome.descriptor_path.clone(),
+			},
+			detail: error.to_string(),
+			classification: PlaysetModClassification::Blocking,
+		}),
+	}
 }
 
 #[derive(Debug)]
@@ -373,7 +429,7 @@ pub(crate) fn inspect_current_eu4_input_with_environment(
 			.game_path
 			.insert(Eu4::KEY.to_string(), game_root.clone());
 	}
-	let (playset_view, preparation) = inspect_playset(&config, &mut issues);
+	let (playset_view, preparation, recovery_plan) = inspect_playset(&config, &mut issues);
 	let source_mod_count = playset_view
 		.as_ref()
 		.map_or(0, |playset| playset.mods.len());
@@ -418,6 +474,7 @@ pub(crate) fn inspect_current_eu4_input_with_environment(
 		playset: playset_view,
 		issues,
 		recovery,
+		recovery_plan,
 		prepared,
 	}
 }
@@ -477,7 +534,11 @@ fn inspect_game(
 fn inspect_playset(
 	config: &Config,
 	issues: &mut Vec<InputReadinessIssue>,
-) -> (Option<DetectedPlayset>, Option<PlaysetPreparation>) {
+) -> (
+	Option<DetectedPlayset>,
+	Option<PlaysetPreparation>,
+	RecoveryPlan,
+) {
 	let candidates = paradox_data_candidates(config.paradox_data_path.as_deref());
 	let playset_path = candidates
 		.iter()
@@ -491,38 +552,64 @@ fn inspect_playset(
 			"Foch could not determine where the current EU4 dlc_load.json lives.",
 			Some("Select the EU4 user data directory."),
 		));
-		return (None, None);
+		return (None, None, RecoveryPlan::default());
 	};
-	let (mut playset, missing_descriptors) =
-		match Playset::from_dlc_load_with_required_descriptors(&playset_path) {
-			Ok(loaded) => loaded,
-			Err(error) => {
-				issues.push(issue(
-					"current_playset_unavailable",
-					"Current EU4 playset could not be read",
-					error.to_string(),
-					Some("Start the EU4 Launcher and select a playset, then retry."),
-				));
-				return (None, None);
-			}
-		};
+	let (mut playset, entry_outcomes) = match Playset::from_dlc_load_with_outcomes(&playset_path) {
+		Ok(loaded) => loaded,
+		Err(error) => {
+			issues.push(issue(
+				"current_playset_unavailable",
+				"Current EU4 playset could not be read",
+				error.to_string(),
+				Some("Start the EU4 Launcher and select a playset, then retry."),
+			));
+			// The playset file itself is the broken artifact, and Foch has no
+			// safe action for it: the report keeps the original text.
+			let report = classify_recovery(
+				RecoverySubject::LauncherPlayset {
+					path: playset_path.clone(),
+				},
+				classify_descriptor_error(&error),
+				RecoveryArtifact::LauncherPlayset {
+					path: playset_path.clone(),
+				},
+				error.to_string(),
+				&RecoveryContext::default(),
+			);
+			return (
+				None,
+				None,
+				RecoveryPlan {
+					reports: vec![report],
+				},
+			);
+		}
+	};
 	playset.name = CURRENT_PLAYSET_NAME.to_string();
 
 	let catalog = config
 		.steam_root_path
 		.as_deref()
-		.ok_or_else(|| "Steam is not configured or discoverable".to_string())
-		.and_then(|root| {
-			SteamWorkshopCatalog::discover_from_steam_root(root, Eu4::STEAM_APP_ID)
-				.map_err(|error| error.to_string())
-		});
-	if let Err(detail) = &catalog {
+		.ok_or_else(|| SteamWorkshopError::SteamDiscovery {
+			detail: "Steam is not configured or discoverable".to_string(),
+		})
+		.and_then(|root| SteamWorkshopCatalog::discover_from_steam_root(root, Eu4::STEAM_APP_ID));
+	if let Err(error) = &catalog {
 		issues.push(issue(
 			"workshop_catalog_unavailable",
 			"Steam Workshop installation data is unavailable",
-			detail.clone(),
+			error.to_string(),
 			Some("Select the Steam installation directory and retry."),
 		));
+	}
+	// Every failure of the current input is classified here, so a caller can
+	// tell a definite absence from a corrupt file, a refused file, and an
+	// ambiguity, and can see which actions are safe for each.
+	let mut recovery_plan = RecoveryPlan::default();
+	if let Err(error) = &catalog {
+		recovery_plan
+			.reports
+			.push(classify_workshop_installation(error));
 	}
 
 	let catalog_ready = catalog.is_ok();
@@ -548,43 +635,41 @@ fn inspect_playset(
 			descriptor_path: None,
 			source_error: None,
 		};
-		let missing_descriptor = missing_descriptors
+		let outcome = entry_outcomes
 			.iter()
-			.find(|missing| missing.position == index);
-		let enrichment = missing_descriptor
-			.map_or(Ok(()), |missing| {
-				// The game skips an entry whose launcher descriptor is gone,
-				// so analysis omits it too instead of rejecting the playset.
-				Err((
-					format!(
-						"launcher descriptor {} does not exist; EU4 skips this entry",
-						missing.path.display()
-					),
-					PlaysetModClassification::Omittable,
-				))
-			})
+			.find(|outcome| outcome.position == index);
+		let entry_path = outcome.map(|outcome| outcome.entry_path.clone());
+		let mut content_path = None;
+		let enrichment = launcher_entry_failure(outcome)
 			.and_then(|()| {
-				workshop_id.as_deref().ok_or_else(|| {
-					(
-						"playset entry has no Workshop id".to_string(),
-						PlaysetModClassification::Blocking,
-					)
+				workshop_id.as_deref().ok_or_else(|| ModFailure {
+					kind: RecoveryKind::UnknownProvenance,
+					artifact: RecoveryArtifact::Mod,
+					detail: "playset entry has no Workshop id".to_string(),
+					classification: PlaysetModClassification::Blocking,
 				})
 			})
 			.and_then(|id| {
-				id.parse::<SteamId>()
-					.map_err(|error| (error.to_string(), PlaysetModClassification::Blocking))
+				id.parse::<SteamId>().map_err(|error| ModFailure {
+					kind: RecoveryKind::UnknownProvenance,
+					artifact: RecoveryArtifact::Mod,
+					detail: error.to_string(),
+					classification: PlaysetModClassification::Blocking,
+				})
 			})
 			.and_then(|id| {
 				// The catalog failure is reported once for the whole playset.
-				let catalog = catalog.as_ref().map_err(|_| {
-					(
-						"Steam Workshop installation data is unavailable".to_string(),
-						PlaysetModClassification::Blocking,
-					)
+				let catalog = catalog.as_ref().map_err(|_| ModFailure {
+					kind: RecoveryKind::UnknownProvenance,
+					artifact: RecoveryArtifact::Mod,
+					detail: "Steam Workshop installation data is unavailable".to_string(),
+					classification: PlaysetModClassification::Blocking,
 				})?;
-				let item = catalog.require_item(&id).map_err(|error| {
-					let classification = if matches!(
+				let item = catalog.require_item(&id).map_err(|error| ModFailure {
+					kind: classify_workshop_error(&error),
+					artifact: workshop_error_artifact(&error),
+					detail: error.to_string(),
+					classification: if matches!(
 						&error,
 						SteamWorkshopError::MissingItem { .. }
 							| SteamWorkshopError::UnavailableManifest { .. }
@@ -593,24 +678,37 @@ fn inspect_playset(
 						PlaysetModClassification::Omittable
 					} else {
 						PlaysetModClassification::Blocking
-					};
-					(error.to_string(), classification)
+					},
 				})?;
-				let identity = item
-					.identity()
-					.map_err(|error| (error.to_string(), PlaysetModClassification::Blocking))?;
+				content_path = Some(item.content_path.clone());
+				let identity = item.identity().map_err(|error| ModFailure {
+					kind: classify_workshop_error(&error),
+					artifact: workshop_error_artifact(&error),
+					detail: error.to_string(),
+					classification: PlaysetModClassification::Blocking,
+				})?;
 				let descriptor_path = item.content_path.join("descriptor.mod");
 				detected.descriptor_path = Some(descriptor_path.clone());
-				let descriptor = load_descriptor(&descriptor_path)
-					.map_err(|error| (error.to_string(), PlaysetModClassification::Blocking))?;
+				let descriptor = load_descriptor(&descriptor_path).map_err(|error| ModFailure {
+					kind: classify_descriptor_error(&error),
+					artifact: RecoveryArtifact::WorkshopContent {
+						path: item.content_path.clone(),
+					},
+					detail: error.to_string(),
+					classification: PlaysetModClassification::Blocking,
+				})?;
 				if descriptor.name.trim().is_empty() {
-					return Err((
-						format!(
+					return Err(ModFailure {
+						kind: RecoveryKind::CorruptMetadata,
+						artifact: RecoveryArtifact::WorkshopContent {
+							path: item.content_path.clone(),
+						},
+						detail: format!(
 							"Workshop descriptor {} has an empty name",
 							descriptor_path.display()
 						),
-						PlaysetModClassification::Blocking,
-					));
+						classification: PlaysetModClassification::Blocking,
+					});
 				}
 				Ok((
 					item.content_path.clone(),
@@ -631,22 +729,46 @@ fn inspect_playset(
 				entry.workshop_identity = Some(identity);
 				PlaysetModClassification::Usable
 			}
-			Err((error, classification)) => {
-				debug_assert_ne!(classification, PlaysetModClassification::Usable);
-				detected.source_error = Some(error.clone());
-				if catalog_ready || missing_descriptor.is_some() {
+			Err(failure) => {
+				debug_assert_ne!(failure.classification, PlaysetModClassification::Usable);
+				detected.source_error = Some(failure.detail.clone());
+				// The report keeps the original text of the failure, and the
+				// actions state what they touch.
+				recovery_plan.reports.push(classify_recovery(
+					RecoverySubject::PlaysetEntry {
+						position: detected.position,
+						workshop_id: workshop_id.clone(),
+						name: detected.name.clone(),
+					},
+					failure.kind,
+					failure.artifact,
+					failure.detail.clone(),
+					&RecoveryContext {
+						playset_path: Some(playset_path.clone()),
+						entry_path,
+						position: Some(detected.position),
+						workshop_id,
+						content_path,
+					},
+				));
+				if catalog_ready
+					|| outcome
+						.is_some_and(|outcome| !matches!(outcome.state, LauncherEntryState::Read))
+				{
 					issues.push(issue(
 						format!("workshop_mod_unavailable_{}", index + 1),
 						format!("Workshop mod {} is not ready", detected.id),
-						error,
-						Some(if classification == PlaysetModClassification::Omittable {
-							"Analyze the remaining installed mods, or remove/reinstall this item in the EU4 Launcher."
-						} else {
-							"Repair or redownload this Workshop item in Steam."
-						}),
+						failure.detail,
+						Some(
+							if failure.classification == PlaysetModClassification::Omittable {
+								"Analyze the remaining installed mods, or remove/reinstall this item in the EU4 Launcher."
+							} else {
+								"Repair or redownload this Workshop item in Steam."
+							},
+						),
 					));
 				}
-				classification
+				failure.classification
 			}
 		};
 		selectable_mods.push(SelectableMod {
@@ -670,7 +792,7 @@ fn inspect_playset(
 		mods: views.detected,
 	};
 	if !catalog_ready {
-		return (Some(detected), None);
+		return (Some(detected), None, recovery_plan);
 	}
 	let selection = PlaysetSelection {
 		template: playset.clone(),
@@ -707,6 +829,7 @@ fn inspect_playset(
 			recovery,
 			selection,
 		}),
+		recovery_plan,
 	)
 }
 
@@ -802,6 +925,7 @@ mod tests {
 		BASE_DATA_DIR_ENV, BASE_DATA_ENV_LOCK, BaseDataSource, build_base_snapshot,
 		install_built_snapshot,
 	};
+	use crate::input::recovery::{RecoveryActionKind, RecoveryTarget};
 	use crate::input::resolve::build_input_inventory;
 	use crate::input::{FileFilter, resolve_product_input_manifest};
 	use std::ffi::OsString;
@@ -956,6 +1080,67 @@ remote_file_id="43"
 			),
 		)
 		.expect("write Workshop ACF");
+	}
+
+	/// A second Steam library that holds the same Workshop item, so the
+	/// catalog cannot say which installation the playset entry means.
+	fn add_second_library_with_the_second_item(root: &Path) {
+		let library = root.join("Library2");
+		let workshop = library.join("steamapps").join("workshop");
+		let content = workshop.join("content").join(Eu4::STEAM_APP_ID.to_string());
+		fs::create_dir_all(content.join(SECOND_ID)).expect("create second library content");
+		fs::write(
+			content.join(SECOND_ID).join("descriptor.mod"),
+			r#"name="Second Workshop Mod"
+version="3.0"
+remote_file_id="43"
+"#,
+		)
+		.expect("write second library descriptor");
+		fs::write(
+			workshop.join(format!("appworkshop_{}.acf", Eu4::STEAM_APP_ID)),
+			format!(
+				r#""AppWorkshop"
+{{
+	"appid" "236850"
+	"WorkshopItemsInstalled"
+	{{
+		"{SECOND_ID}"
+		{{
+			"size" "20"
+			"timeupdated" "2"
+			"manifest" "44"
+		}}
+	}}
+}}"#
+			),
+		)
+		.expect("write second library ACF");
+		let steam_root = root.join("Steam");
+		let libraries = [steam_root.as_path(), library.as_path()];
+		let entries = libraries
+			.iter()
+			.enumerate()
+			.map(|(index, path)| {
+				format!(
+					"\t\"{index}\" {{ \"path\" \"{}\" }}",
+					path.to_str()
+						.expect("UTF-8 fixture path")
+						.replace('\\', "\\\\")
+				)
+			})
+			.collect::<Vec<_>>()
+			.join("\n");
+		fs::write(
+			steam_root.join("steamapps").join("libraryfolders.vdf"),
+			format!(
+				r#""libraryfolders"
+{{
+{entries}
+}}"#
+			),
+		)
+		.expect("write Steam library list");
 	}
 
 	fn install_matching_base_data(game_root: &Path) {
@@ -1456,6 +1641,166 @@ remote_file_id="43"
 		}));
 	}
 
+	/// A mod whose content is gone is a definite absence: the report names it
+	/// and offers one removal, for one entry, and the inspection itself
+	/// writes nothing.
+	#[test]
+	fn a_missing_workshop_item_is_a_definite_absence_with_a_named_removal() {
+		let _lock = BASE_DATA_ENV_LOCK
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let temp = TempDir::new().expect("fixture root");
+		let _data_guard = EnvVarGuard::set(BASE_DATA_DIR_ENV, &temp.path().join("base-data"));
+		let (game_root, content_root) = setup_input_fixture(temp.path());
+		install_matching_base_data(&game_root);
+		fs::remove_dir_all(content_root.join(SECOND_ID)).expect("remove second item content");
+		let before = file_system_snapshot(temp.path());
+
+		let inspection =
+			inspect_current_eu4_input_with_environment(fixture_environment(temp.path()));
+		let report = inspection
+			.recovery_plan
+			.report_for_position(2)
+			.expect("a report of the missing item");
+		assert_eq!(report.kind, RecoveryKind::MissingContent);
+		assert!(matches!(
+			report.artifact,
+			RecoveryArtifact::WorkshopContent { .. }
+		));
+		let removals = report
+			.actions
+			.iter()
+			.filter(|action| action.kind == RecoveryActionKind::RemoveLauncherEntry)
+			.collect::<Vec<_>>();
+		assert_eq!(removals.len(), 1, "{:?}", report.actions);
+		assert!(removals[0].writes);
+		assert!(matches!(
+			&removals[0].target,
+			RecoveryTarget::LauncherEntry {
+				entry_path,
+				position,
+				..
+			} if entry_path == &format!("mod/ugc_{SECOND_ID}.mod") && *position == 2
+		));
+		assert_eq!(before, file_system_snapshot(temp.path()));
+	}
+
+	/// A broken Steam record says nothing about whether an entry still loads,
+	/// so it is reported as corrupt metadata and offers no removal at all.
+	#[test]
+	fn a_corrupt_workshop_manifest_is_reported_without_a_removal() {
+		let _lock = BASE_DATA_ENV_LOCK
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let temp = TempDir::new().expect("fixture root");
+		let _data_guard = EnvVarGuard::set(BASE_DATA_DIR_ENV, &temp.path().join("base-data"));
+		let (game_root, _) = setup_input_fixture(temp.path());
+		install_matching_base_data(&game_root);
+		fs::write(
+			temp.path()
+				.join("Steam/steamapps/workshop/appworkshop_236850.acf"),
+			r#""AppWorkshop"
+{
+	"appid" "236850"
+	"WorkshopItemsInstalled"
+"#,
+		)
+		.expect("write corrupt Workshop ACF");
+		let before = file_system_snapshot(temp.path());
+
+		let inspection =
+			inspect_current_eu4_input_with_environment(fixture_environment(temp.path()));
+		assert_eq!(inspection.readiness, InputReadiness::Blocked);
+		let report = inspection
+			.recovery_plan
+			.reports
+			.first()
+			.expect("a report of the broken installation");
+		assert_eq!(report.kind, RecoveryKind::CorruptMetadata);
+		assert!(matches!(
+			report.subject,
+			RecoverySubject::WorkshopInstallation { .. }
+		));
+		assert!(
+			!inspection.recovery_plan.offers_removal(),
+			"a broken Steam record offers no removal"
+		);
+		assert_eq!(before, file_system_snapshot(temp.path()));
+	}
+
+	/// An item that is installed in two libraries is an ambiguity: Foch cannot
+	/// say which installation the entry means, so it removes nothing.
+	#[test]
+	fn an_ambiguous_workshop_item_is_unknown_provenance_without_a_removal() {
+		let _lock = BASE_DATA_ENV_LOCK
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let temp = TempDir::new().expect("fixture root");
+		let _data_guard = EnvVarGuard::set(BASE_DATA_DIR_ENV, &temp.path().join("base-data"));
+		let (game_root, _) = setup_input_fixture(temp.path());
+		install_matching_base_data(&game_root);
+		add_second_library_with_the_second_item(temp.path());
+		let before = file_system_snapshot(temp.path());
+
+		let inspection =
+			inspect_current_eu4_input_with_environment(fixture_environment(temp.path()));
+		let report = inspection
+			.recovery_plan
+			.report_for_position(2)
+			.expect("a report of the ambiguous item");
+		assert_eq!(report.kind, RecoveryKind::UnknownProvenance);
+		assert!(
+			!inspection.recovery_plan.offers_removal(),
+			"an ambiguity offers no removal"
+		);
+		assert!(
+			report.actions.iter().all(|action| !action.writes),
+			"{:?}",
+			report.actions
+		);
+		assert_eq!(before, file_system_snapshot(temp.path()));
+	}
+
+	/// A playset file that cannot be read is the broken artifact itself, and
+	/// Foch has no safe action for it.
+	#[test]
+	fn an_unreadable_launcher_playset_is_classified_without_a_removal() {
+		let _lock = BASE_DATA_ENV_LOCK
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let temp = TempDir::new().expect("fixture root");
+		let _data_guard = EnvVarGuard::set(BASE_DATA_DIR_ENV, &temp.path().join("base-data"));
+		let (game_root, _) = setup_input_fixture(temp.path());
+		install_matching_base_data(&game_root);
+		fs::write(
+			temp.path().join("Paradox EU4/dlc_load.json"),
+			b"this is not a playset",
+		)
+		.expect("write broken playset");
+		let before = file_system_snapshot(temp.path());
+
+		let inspection =
+			inspect_current_eu4_input_with_environment(fixture_environment(temp.path()));
+		assert_eq!(inspection.readiness, InputReadiness::Blocked);
+		let report = inspection
+			.recovery_plan
+			.reports
+			.first()
+			.expect("a report of the broken playset");
+		assert_eq!(report.kind, RecoveryKind::CorruptMetadata);
+		assert!(matches!(
+			report.subject,
+			RecoverySubject::LauncherPlayset { .. }
+		));
+		assert!(
+			report.actions.is_empty(),
+			"a broken playset file offers no action: {:?}",
+			report.actions
+		);
+		assert!(!inspection.recovery_plan.offers_removal());
+		assert_eq!(before, file_system_snapshot(temp.path()));
+	}
+
 	#[test]
 	fn all_missing_workshop_items_do_not_offer_an_empty_analysis() {
 		let _lock = BASE_DATA_ENV_LOCK
@@ -1545,14 +1890,29 @@ remote_file_id="43"
 		assert_eq!(manifest.mods[0].mod_id, FIRST_ID);
 
 		// A descriptor that exists but cannot be read is not something the
-		// game is known to skip, so it still blocks the whole playset.
+		// game is known to skip, so it still blocks the whole playset. The
+		// entry is named, so the failure can be told apart from a missing
+		// one and repaired.
 		fs::write(&descriptor, b"name={ invalid").expect("write invalid Launcher descriptor");
 		let invalid = inspect_current_eu4_input_with_environment(fixture_environment(temp.path()));
 		assert_eq!(invalid.readiness, InputReadiness::Blocked);
-		assert!(invalid.playset.is_none());
-		assert!(invalid.issues.iter().any(|issue| {
-			issue.id == "current_playset_unavailable" && issue.detail.contains("ugc_43.mod")
-		}));
+		let playset = invalid.playset.as_ref().expect("playset");
+		assert_eq!(playset.mods.len(), 2);
+		assert!(playset.mods[1].source_error.is_some());
+		let report = invalid
+			.recovery_plan
+			.report_for_position(2)
+			.expect("a report of the broken entry");
+		assert_eq!(report.kind, RecoveryKind::CorruptMetadata);
+		assert!(matches!(
+			report.artifact,
+			RecoveryArtifact::LauncherDescriptor { .. }
+		));
+		assert!(
+			report.detail.contains("ugc_43.mod"),
+			"the original report is kept: {}",
+			report.detail
+		);
 		assert!(invalid.into_request().is_none());
 	}
 

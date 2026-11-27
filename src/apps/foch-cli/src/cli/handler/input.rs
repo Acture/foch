@@ -4,7 +4,8 @@ use crate::cli::arg::{
 use crate::cli::handler::HandlerResult;
 use foch::input::{
 	BaseDataState, Config, CurrentEu4Input, InputReadiness, InputRequest, InputResolveSummary,
-	InputSource, inspect_current_eu4_input, resolve_input_summary,
+	InputSource, RecoveryPlan, RecoverySubject, RecoveryTarget, inspect_current_eu4_input,
+	resolve_input_summary,
 };
 use std::io;
 use std::process::{Command, Stdio};
@@ -225,7 +226,70 @@ fn render_current_input(input: &CurrentEu4Input) -> String {
 			}
 		}
 	}
+	lines.extend(render_recovery_plan(&input.recovery_plan));
 	lines.join("\n")
+}
+
+/// The recovery of the current input, with the actions that are safe for
+/// each failure.
+///
+/// The report says what Foch knows and what it would do; it changes nothing.
+/// The one action that writes is named with its target, and the Steam paths
+/// are listed as what Foch does not carry out itself.
+fn render_recovery_plan(plan: &RecoveryPlan) -> Vec<String> {
+	if plan.reports.is_empty() {
+		return vec!["recovery: none".to_string()];
+	}
+	let mut lines = vec!["recovery:".to_string()];
+	for report in &plan.reports {
+		let subject = match &report.subject {
+			RecoverySubject::PlaysetEntry { position, name, .. } => format!("#{position} {name}"),
+			RecoverySubject::LauncherPlayset { path } => path.display().to_string(),
+			RecoverySubject::WorkshopInstallation { .. } => {
+				"the Steam Workshop installation".to_string()
+			}
+		};
+		lines.push(format!("  - {subject}: {}", report.kind.label()));
+		lines.push(format!("    detail: {}", report.detail));
+		for action in &report.actions {
+			lines.push(format!(
+				"    {}: {} [{}]",
+				action.kind.label(),
+				recovery_target_label(&action.target),
+				if action.deferred.is_some() {
+					"not executed by foch"
+				} else if action.writes {
+					"writes"
+				} else {
+					"read-only"
+				}
+			));
+		}
+	}
+	lines
+}
+
+/// What a recovery action acts on, in one line.
+fn recovery_target_label(target: &RecoveryTarget) -> String {
+	match target {
+		RecoveryTarget::Analysis { positions } => format!(
+			"this run: {}",
+			positions
+				.iter()
+				.map(|position| format!("#{position}"))
+				.collect::<Vec<_>>()
+				.join(", ")
+		),
+		RecoveryTarget::LauncherEntry {
+			playset_path,
+			entry_path,
+			position,
+		} => format!(
+			"{}: {entry_path} (entry #{position})",
+			playset_path.display()
+		),
+		RecoveryTarget::WorkshopItem { workshop_id, .. } => format!("Workshop item {workshop_id}"),
+	}
 }
 
 fn render_input_summary(summary: &InputResolveSummary) -> String {

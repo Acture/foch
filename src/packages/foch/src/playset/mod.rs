@@ -66,21 +66,22 @@ impl Playset {
 		Self::from_dlc_load_impl(path, None)
 	}
 
-	/// Like [`Playset::from_dlc_load`], but an unreadable or invalid launcher
-	/// descriptor is an error. A descriptor that does not exist is not: the
-	/// game skips such an entry, so it is kept with its filename identity and
-	/// reported, by playset position, for the caller to omit.
-	pub(crate) fn from_dlc_load_with_required_descriptors(
+	/// Like [`Playset::from_dlc_load`], but a launcher descriptor that cannot
+	/// be read does not fail the playset. Every entry is reported with the
+	/// evidence that was read for it, so a caller can tell a missing
+	/// descriptor, which the game skips, from an unreadable one, which it
+	/// cannot use either, and from an entry that was read.
+	pub(crate) fn from_dlc_load_with_outcomes(
 		path: &Path,
-	) -> Result<(Self, Vec<MissingLauncherDescriptor>), ParseError> {
-		let mut missing = Vec::new();
-		let playset = Self::from_dlc_load_impl(path, Some(&mut missing))?;
-		Ok((playset, missing))
+	) -> Result<(Self, Vec<LauncherEntryOutcome>), ParseError> {
+		let mut outcomes = Vec::new();
+		let playset = Self::from_dlc_load_impl(path, Some(&mut outcomes))?;
+		Ok((playset, outcomes))
 	}
 
 	fn from_dlc_load_impl(
 		path: &Path,
-		mut required: Option<&mut Vec<MissingLauncherDescriptor>>,
+		mut outcomes: Option<&mut Vec<LauncherEntryOutcome>>,
 	) -> Result<Self, ParseError> {
 		let bytes = std::fs::read(path).map_err(|err| ParseError::io(path.to_path_buf(), err))?;
 		let dlc: DlcLoad = serde_json::from_slice(&bytes)
@@ -97,10 +98,12 @@ impl Playset {
 		let game = Eu4;
 		let mut mods = Vec::with_capacity(dlc.enabled_mods.len());
 		for (position, rel) in dlc.enabled_mods.iter().enumerate() {
-			let rel = parse_enabled_mod_entry(path, rel)?;
-			let entry = match required.as_deref_mut() {
-				Some(missing) => read_dlc_load_entry_required(&parent, position, rel, missing)?,
-				None => read_dlc_load_entry(&parent, position, rel)?,
+			let relative = parse_enabled_mod_entry(path, rel)?;
+			let entry = match outcomes.as_deref_mut() {
+				Some(outcomes) => {
+					read_dlc_load_entry_with_outcome(&parent, position, rel, relative, outcomes)?
+				}
+				None => read_dlc_load_entry(&parent, position, relative)?,
 			};
 			mods.push(entry);
 		}
@@ -162,34 +165,61 @@ fn read_dlc_load_entry(
 	playset_entry_from_descriptor(&path, position, rel, descriptor)
 }
 
-/// An enabled playset entry whose launcher descriptor does not exist.
+/// What is known about one launcher playset entry after it was read.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct MissingLauncherDescriptor {
-	/// Zero-based index into `enabled_mods`.
-	pub position: usize,
-	pub path: PathBuf,
+pub(crate) enum LauncherEntryState {
+	/// The entry and its descriptor were read.
+	Read,
+	/// The entry's descriptor does not exist. The game skips such an entry.
+	MissingDescriptor,
+	/// The entry's descriptor exists but could not be read.
+	UnreadableDescriptor(ParseError),
 }
 
-fn read_dlc_load_entry_required(
+/// One launcher playset entry, with the evidence that was read for it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct LauncherEntryOutcome {
+	/// Zero-based index into `enabled_mods`.
+	pub position: usize,
+	/// The entry as `dlc_load.json` writes it.
+	pub entry_path: String,
+	/// The descriptor file the entry names.
+	pub descriptor_path: PathBuf,
+	pub state: LauncherEntryState,
+}
+
+/// Reads an entry whose descriptor may be absent or unreadable: the entry is
+/// reported with what was found, and the playset itself still loads.
+///
+/// Only absence is tolerated as a fact about the mod. A descriptor that
+/// exists but cannot be opened as a regular file, read, or parsed is kept as
+/// an unreadable entry, so a caller can report it instead of resolving a
+/// different mod past it.
+fn read_dlc_load_entry_with_outcome(
 	paradox_data_dir: &Path,
 	position: usize,
+	entry_path: &str,
 	rel: &RelativePath,
-	missing: &mut Vec<MissingLauncherDescriptor>,
+	outcomes: &mut Vec<LauncherEntryOutcome>,
 ) -> Result<PlaysetEntry, ParseError> {
 	let path = enabled_mod_descriptor_path(paradox_data_dir, rel);
-	// Only absence is tolerated; anything else at the path, including a
-	// symlink, goes through the strict loader and its errors.
-	if let Err(error) = std::fs::symlink_metadata(&path)
-		&& error.kind() == std::io::ErrorKind::NotFound
-	{
-		missing.push(MissingLauncherDescriptor {
-			position,
-			path: path.clone(),
-		});
-		return playset_entry_from_descriptor(&path, position, rel, None);
-	}
-	let descriptor = load_launcher_descriptor(&path)?;
-	playset_entry_from_descriptor(&path, position, rel, Some(descriptor))
+	let (state, descriptor) = match std::fs::symlink_metadata(&path) {
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+			(LauncherEntryState::MissingDescriptor, None)
+		}
+		Err(err) => return Err(ParseError::io(path, err)),
+		Ok(_) => match load_launcher_descriptor(&path) {
+			Ok(descriptor) => (LauncherEntryState::Read, Some(descriptor)),
+			Err(error) => (LauncherEntryState::UnreadableDescriptor(error), None),
+		},
+	};
+	outcomes.push(LauncherEntryOutcome {
+		position,
+		entry_path: entry_path.to_string(),
+		descriptor_path: path.clone(),
+		state: state.clone(),
+	});
+	playset_entry_from_descriptor(&path, position, rel, descriptor)
 }
 
 fn playset_entry_from_descriptor(
@@ -330,13 +360,15 @@ mod tests {
 		assert_eq!(playlist.mods[0].display_name.as_deref(), Some("ugc_999"));
 		// Current-input inspection keeps the entry and reports the absence so
 		// the caller can omit it, as the game does.
-		let (strict, missing) =
-			Playset::from_dlc_load_with_required_descriptors(&game_dir.join("dlc_load.json"))
+		let (playset, outcomes) =
+			Playset::from_dlc_load_with_outcomes(&game_dir.join("dlc_load.json"))
 				.expect("a missing descriptor does not fail the playset");
-		assert_eq!(strict.mods[0].steam_id.as_deref(), Some("999"));
-		assert_eq!(missing.len(), 1);
-		assert_eq!(missing[0].position, 0);
-		assert!(missing[0].path.ends_with("mod/ugc_999.mod"));
+		assert_eq!(playset.mods[0].steam_id.as_deref(), Some("999"));
+		assert_eq!(outcomes.len(), 1);
+		assert_eq!(outcomes[0].position, 0);
+		assert_eq!(outcomes[0].entry_path, "mod/ugc_999.mod");
+		assert_eq!(outcomes[0].state, LauncherEntryState::MissingDescriptor);
+		assert!(outcomes[0].descriptor_path.ends_with("mod/ugc_999.mod"));
 	}
 
 	/// Only a missing descriptor falls back to the filename. One that exists
@@ -358,6 +390,22 @@ mod tests {
 			let error = Playset::from_dlc_load(&dlc_load).expect_err(id);
 			assert_eq!(error.kind, expected_kind, "{error}");
 			assert!(error.path.ends_with(format!("mod/ugc_{id}.mod")), "{error}");
+
+			// The playset still loads, and the entry carries the same error,
+			// so a caller can report the corrupt descriptor instead of
+			// resolving a different mod past it.
+			let (playset, outcomes) = Playset::from_dlc_load_with_outcomes(&dlc_load)
+				.expect("an unreadable descriptor does not fail the playset");
+			assert_eq!(playset.mods.len(), 1);
+			assert_eq!(outcomes.len(), 1);
+			let LauncherEntryState::UnreadableDescriptor(reported) = &outcomes[0].state else {
+				panic!("the unreadable descriptor must be reported");
+			};
+			assert_eq!(reported.kind, expected_kind, "{reported}");
+			assert!(
+				reported.path.ends_with(format!("mod/ugc_{id}.mod")),
+				"{reported}"
+			);
 		}
 	}
 
@@ -376,8 +424,7 @@ mod tests {
 			.unwrap();
 			for result in [
 				Playset::from_dlc_load(&dlc_load),
-				Playset::from_dlc_load_with_required_descriptors(&dlc_load)
-					.map(|(playset, _missing)| playset),
+				Playset::from_dlc_load_with_outcomes(&dlc_load).map(|(playset, _outcomes)| playset),
 			] {
 				let error = result.expect_err(bad);
 				assert_eq!(error.kind, ParseErrorKind::Format, "{error}");
@@ -415,9 +462,7 @@ mod tests {
 		let dlc_load = game_dir.join("dlc_load.json");
 		for playset in [
 			Playset::from_dlc_load(&dlc_load).unwrap(),
-			Playset::from_dlc_load_with_required_descriptors(&dlc_load)
-				.unwrap()
-				.0,
+			Playset::from_dlc_load_with_outcomes(&dlc_load).unwrap().0,
 		] {
 			assert_eq!(playset.mods[0].display_name.as_deref(), Some("Named"));
 			assert_eq!(playset.mods[0].steam_id.as_deref(), Some("1001"));
@@ -440,9 +485,8 @@ mod tests {
 		)
 		.unwrap();
 
-		let error =
-			Playset::from_dlc_load_with_required_descriptors(&game_dir.join("dlc_load.json"))
-				.expect_err("strict loader must reject paths escaping the game data directory");
+		let error = Playset::from_dlc_load_with_outcomes(&game_dir.join("dlc_load.json"))
+			.expect_err("the loader must reject paths escaping the game data directory");
 		assert!(
 			error
 				.to_string()
@@ -484,7 +528,7 @@ mod tests {
 			.unwrap();
 			for error in [
 				Playset::from_dlc_load(&dlc_load).expect_err(entry),
-				Playset::from_dlc_load_with_required_descriptors(&dlc_load).expect_err(entry),
+				Playset::from_dlc_load_with_outcomes(&dlc_load).expect_err(entry),
 			] {
 				assert_eq!(error.kind, ParseErrorKind::Format, "{entry}");
 				assert_eq!(error.path, dlc_load, "{entry}");

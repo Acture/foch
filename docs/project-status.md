@@ -14,6 +14,7 @@ for review. It is not a verified one-click merger for arbitrary modlists.
 | --- | --- | --- |
 | Merge | Freeze inputs, review conflicts, commit safe files or complete definition modules to a separate mod | Bounded cases below; no current accepted full cohort or in-game result |
 | Input and paths | Ordered playsets, dependency precedence, validated game-relative paths, paired Workshop ACF identities | Source mods and game files are read-only during merge |
+| Input recovery | Every failure of the current input is classified as a definite absence, corrupt metadata, a permission error, or an unknown provenance, and the safe actions are listed with their target and scope | The launcher cleanup is a preview and a confirmed, atomic, recoverable write that no product command applies yet; the Steam download paths are enumerated, not executed |
 | Parser and schema | Embedded CWT rules, syntax repair or isolation, family-aware structural analysis and numeric output | CWT coverage alone does not establish loader semantics |
 | LSP | Diagnostics, completion, hover, navigation, symbols, localisation stubs, syntax repair suggestions and generated-definition provenance | EU4 preview; cross-file findings refresh on save and are withheld for a file whose text differs from its scan |
 | Desktop | Direct library integration, input inspection and merge-review browsing | Commit/export and a durable merge session are not implemented; the CLI workflow does not distribute desktop |

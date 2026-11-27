@@ -218,6 +218,7 @@ pub fn load_descriptor(path: &Path) -> Result<ModDescriptor, ParseError> {
 			kind: ParseErrorKind::InvalidReplacePath,
 			path: path.to_path_buf(),
 			message: error.to_string(),
+			io_kind: None,
 		},
 	})
 }

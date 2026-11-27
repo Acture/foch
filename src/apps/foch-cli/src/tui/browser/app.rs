@@ -2202,7 +2202,8 @@ mod tests {
 				"mods": [playset_mod(1, "41", None), playset_mod(2, "43", Some("missing"))]
 			},
 			"issues": [],
-			"recovery": null
+			"recovery": null,
+			"recoveryPlan": { "reports": [] }
 		}))
 		.expect("input view")
 	}
