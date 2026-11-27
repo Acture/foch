@@ -13,8 +13,12 @@ Its integration tests, independent cargo-fuzz package and build script live
 alongside its `src/`. External CWT rules are its `vendor/cwtools-eu4-config`
 submodule; the build script compiles them, followed by foch's supplementary
 rules in `src/game/eu4/cwt_supplement`, into the binary, so the packaged
-crate builds without the rest of the workspace. Source releases contain the
-entire workspace and its public submodules, without private notes.
+crate builds without the rest of the workspace. The compiled pack is written
+below the package's own `target/foch-cwt`: cargo's build directory is shared
+by every checkout of the package that shares a `CARGO_TARGET_DIR`, and cargo
+cannot tell those checkouts apart, so a pack written by one checkout would
+otherwise be embedded in the other. Source releases contain the entire
+workspace and its public submodules, without private notes.
 
 ### Main `foch` library
 

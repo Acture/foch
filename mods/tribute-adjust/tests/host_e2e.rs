@@ -39,6 +39,16 @@ fn workspace() -> PathBuf {
 		.to_path_buf()
 }
 
+/// Where cargo wrote the artifacts it built. Cargo's target directory is the
+/// workspace's `target`, unless `CARGO_TARGET_DIR` names another one.
+fn target_dir() -> PathBuf {
+	match std::env::var_os("CARGO_TARGET_DIR") {
+		Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
+		Some(dir) => workspace().join(dir),
+		None => workspace().join("target"),
+	}
+}
+
 fn payload_c_source() -> String {
 	let mut payload = String::new();
 	for bytes in [TRIBUTE_EXECUTOR, ADD_INCOME, CHANGE_TREASURY] {
@@ -68,7 +78,7 @@ fn artifacts() -> &'static Artifacts {
 			.status()
 			.expect("cargo build");
 		assert!(status.success());
-		let target = workspace().join("target/debug");
+		let target = target_dir().join("debug");
 		let host = target.join("foch_runtime_host.dll");
 		let plugin = target.join("foch_eu4_tribute.dll");
 		assert!(host.is_file(), "missing {}", host.display());

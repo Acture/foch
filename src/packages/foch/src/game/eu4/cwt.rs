@@ -14,10 +14,21 @@ pub mod merge;
 
 /// The rule pack `build.rs` compiled from the package's `vendor/cwtools-eu4-config`
 /// and, after it, the supplementary rules in `src/game/eu4/cwt_supplement`.
-static EMBEDDED_RULE_PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cwt-rules.pack"));
+///
+/// The pack is read from this checkout's own `target/foch-cwt`, not from
+/// cargo's build directory. Cargo cannot tell two checkouts of this package
+/// apart when they share a `CARGO_TARGET_DIR`, so a pack written by one
+/// checkout would otherwise be embedded in the other.
+static EMBEDDED_RULE_PACK: &[u8] = include_bytes!(concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/target/foch-cwt/cwt-rules.pack"
+));
 
 /// `cwt_schema_id` of the rule pack compiled into this binary.
-pub const EMBEDDED_CWT_SCHEMA_ID: &str = env!("FOCH_CWT_SCHEMA_ID");
+pub const EMBEDDED_CWT_SCHEMA_ID: &str = include_str!(concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/target/foch-cwt/cwt-schema-id"
+));
 
 /// Maintainer override: compile the schema from this directory instead of
 /// using the embedded pack. The directory replaces both the vendored rules and
