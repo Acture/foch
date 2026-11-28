@@ -70,7 +70,9 @@ pub(super) struct ParsedScriptWithInputIdentity {
 	pub input_identity: Option<ParsedScriptInputIdentity>,
 }
 
-use parse_cache::{parse_clausewitz_bytes_cached, parse_clausewitz_for_path};
+use parse_cache::{
+	parse_clausewitz_bytes_cached, parse_clausewitz_bytes_cached_at, parse_clausewitz_for_path,
+};
 
 pub fn classify_script_file(relative: &GamePath) -> ScriptFileKind {
 	eu4()
@@ -96,23 +98,25 @@ fn qualify_symbol_name(module: &str, local: &str) -> String {
 /// Reads and parses the script at `relative` under `root`. A read failure is
 /// reported as a parse issue of that script.
 pub fn parse_script_file(mod_id: &str, root: &Path, relative: &GamePath) -> ParsedScriptFile {
-	parse_script_file_with_cache_and_input_identity(mod_id, root, relative, true).file
+	parse_script_file_with_cache_and_input_identity(mod_id, root, relative, true, None).file
 }
 
 pub(super) fn parse_script_file_with_input_identity(
 	mod_id: &str,
 	root: &Path,
 	relative: &GamePath,
+	cache_root: &Path,
 ) -> ParsedScriptWithInputIdentity {
-	parse_script_file_with_cache_and_input_identity(mod_id, root, relative, true)
+	parse_script_file_with_cache_and_input_identity(mod_id, root, relative, true, Some(cache_root))
 }
 
 pub(super) fn parse_script_file_without_cache_with_input_identity(
 	mod_id: &str,
 	root: &Path,
 	relative: &GamePath,
+	_cache_root: &Path,
 ) -> ParsedScriptWithInputIdentity {
-	parse_script_file_with_cache_and_input_identity(mod_id, root, relative, false)
+	parse_script_file_with_cache_and_input_identity(mod_id, root, relative, false, None)
 }
 
 /// Builds an AST-only parsed script from caller-supplied bytes of the script
@@ -139,6 +143,7 @@ fn parse_script_file_with_cache_and_input_identity(
 	root: &Path,
 	relative: &GamePath,
 	use_cache: bool,
+	cache_root: Option<&Path>,
 ) -> ParsedScriptWithInputIdentity {
 	let file = relative.to_path(root);
 	let (parsed, parse_cache_hit, source, input_identity) = match std::fs::read(&file) {
@@ -146,7 +151,12 @@ fn parse_script_file_with_cache_and_input_identity(
 			let content_digest = blake3::hash(&bytes).to_hex().to_string();
 			let source = crate::game::eu4::text::decode_paradox_bytes(&bytes).into_owned();
 			let (parsed, parse_cache_hit) = if use_cache {
-				parse_clausewitz_bytes_cached(relative, &bytes)
+				match cache_root {
+					Some(cache_root) => {
+						parse_clausewitz_bytes_cached_at(cache_root, relative, &bytes)
+					}
+					None => parse_clausewitz_bytes_cached(relative, &bytes),
+				}
 			} else {
 				(parse_clausewitz_for_path(relative, &source), false)
 			};
@@ -684,6 +694,19 @@ fn walk_statements<'a>(
 				}) {
 					push_resource_reference(index, ctx, key_span, LOCALISATION_REFERENCE, &text);
 				}
+				if let Some(type_name) = binding
+					.matched
+					.and_then(|field_match| typed_definition_name(field_match.value()))
+					&& let Some(text) = scalar_text(value)
+				{
+					push_resource_reference(
+						index,
+						ctx,
+						key_span,
+						&format!("{TYPED_REFERENCE_KEY}{type_name}"),
+						&text,
+					);
+				}
 				if let Some(event_id) = scalar_text(value).filter(|_| {
 					binding
 						.matched
@@ -962,6 +985,47 @@ fn definition_symbol_kind(root: &CompiledRoot) -> Option<SymbolKind> {
 /// Key name for a localisation key the script needs: a value the rules type
 /// as one, or a key a definition's type requires (`$_title`).
 pub(crate) const LOCALISATION_REFERENCE: &str = "localisation_reference";
+
+/// Key name a reference to a definition of a schema type is recorded under,
+/// with the type's name after the colon (`type_reference:building`).
+pub(crate) const TYPED_REFERENCE_KEY: &str = "type_reference:";
+
+/// Key name a sprite declaration is recorded under, with the sprite's name
+/// after the colon (`sprite_definition:GFX_foo`).
+pub(crate) const SPRITE_DEFINITION_KEY: &str = "sprite_definition:";
+
+/// The GUI block types whose child blocks declare a sprite by their
+/// `name` and load its texture from their `texturefile`.
+const SPRITE_DECLARING_GUI_TYPES: &[&str] = &[
+	"spriteType",
+	"textSpriteType",
+	"corneredTileSpriteType",
+	"frameAnimatedSpriteType",
+	"maskedShieldType",
+	"objectType",
+];
+
+/// Key name a GUI's reference to a sprite is recorded under.
+pub(crate) const SPRITE_REFERENCE_KEY: &str = "sprite";
+
+/// Key name an event namespace declaration is recorded under.
+pub(crate) const EVENT_NAMESPACE_KEY: &str = "event_namespace";
+
+/// The name of the definition a rule value names, when the rules type it as
+/// one: the schema's `<type>` marker for a type the schema declares.
+///
+/// The marker names a kind of definition, not a definition: the value the
+/// script writes is the name of one.
+fn typed_definition_name(value: &CompiledRuleValue) -> Option<&str> {
+	let text = match value {
+		CompiledRuleValue::Scalar(text) | CompiledRuleValue::Marker(text) => text.as_str(),
+		_ => return None,
+	};
+	let name = text.strip_prefix('<')?.strip_suffix('>')?;
+	crate::game::eu4::cwt::schema_type_families()
+		.contains_key(name)
+		.then_some(name)
+}
 
 /// Whether a rule value is a localisation key. Synced localisation (a
 /// ruler's or leader's name) may be the text itself, as inline localisation
@@ -1423,12 +1487,25 @@ fn record_ui_block_semantics(
 		return;
 	}
 	index.ui_definitions.push(UiDefinition {
-		name,
+		name: name.clone(),
 		mod_id: ctx.mod_id.to_string(),
 		path: ctx.path.to_owned(),
 		line: key_span.start.line,
 		column: key_span.start.column,
 	});
+	if SPRITE_DECLARING_GUI_TYPES.contains(&key) {
+		// A sprite is declared by the block that names it and the texture it
+		// loads. The engine reads the two together, so the declaration is
+		// recorded under the sprite's name with the texture as its value.
+		index.resource_references.push(ResourceReference {
+			key: format!("{SPRITE_DEFINITION_KEY}{name}"),
+			value: extract_assignment_scalar(items, "texturefile").unwrap_or_default(),
+			mod_id: ctx.mod_id.to_string(),
+			path: ctx.path.to_owned(),
+			line: key_span.start.line,
+			column: key_span.start.column,
+		});
+	}
 }
 
 fn record_alias_usage(
@@ -1929,7 +2006,7 @@ fn is_ui_resource_key(key: &str) -> bool {
 			| "texturefile"
 			| "icon" | "iconType"
 			| "pdxmesh"
-			| "mesh"
+			| "mesh" | SPRITE_REFERENCE_KEY
 	)
 }
 

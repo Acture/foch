@@ -39,12 +39,20 @@ fn workspace() -> PathBuf {
 		.to_path_buf()
 }
 
-/// Where cargo wrote the artifacts it built. Cargo's target directory is the
-/// workspace's `target`, unless `CARGO_TARGET_DIR` names another one.
-fn target_dir() -> PathBuf {
+/// The cargo target directory the host and plugin DLLs are built into.
+///
+/// Cargo writes artifacts to `CARGO_TARGET_DIR` when it is set, so the
+/// artifacts are not necessarily under `<workspace>/target`.
+fn cargo_target_dir() -> PathBuf {
 	match std::env::var_os("CARGO_TARGET_DIR") {
-		Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
-		Some(dir) => workspace().join(dir),
+		Some(dir) => {
+			let dir = PathBuf::from(dir);
+			if dir.is_absolute() {
+				dir
+			} else {
+				workspace().join(dir)
+			}
+		}
 		None => workspace().join("target"),
 	}
 }
@@ -78,7 +86,7 @@ fn artifacts() -> &'static Artifacts {
 			.status()
 			.expect("cargo build");
 		assert!(status.success());
-		let target = target_dir().join("debug");
+		let target = cargo_target_dir().join("debug");
 		let host = target.join("foch_runtime_host.dll");
 		let plugin = target.join("foch_eu4_tribute.dll");
 		assert!(host.is_file(), "missing {}", host.display());
