@@ -2477,6 +2477,74 @@ fn check_json_findings_keep_game_paths_and_input_files_apart() {
 	);
 }
 
+/// The pre-launch diagnostics reach the command line and its structured
+/// output alike: the same finding, with the same mod, file and line, in
+/// both.
+#[test]
+fn check_reports_prelaunch_diagnostics_in_text_and_in_json() {
+	let tmp = TempDir::new().expect("temp dir");
+	let playlist_path = tmp.path().join("playlist.json");
+	let output_path = tmp.path().join("result.json");
+
+	write_dlc_load(&playlist_path, &[("5201", "A")]);
+	let mod_a = tmp.path().join("5201");
+	write_descriptor(&mod_a, "mod-a");
+	let script_path = mod_a.join("common/scripted_effects/effects.txt");
+	fs::create_dir_all(script_path.parent().expect("parent")).expect("create parent");
+	fs::write(
+		&script_path,
+		b"\xEF\xBB\xBFreset_governance_difficulty = {\n\talways = yes\n}\n",
+	)
+	.expect("write script file");
+
+	let playlist_str = path_text(&playlist_path).to_owned();
+	let output_str = path_text(&output_path).to_owned();
+
+	let (code, stdout, stderr) = run_foch(
+		&["check", playlist_str.as_str(), "--no-game-base"],
+		tmp.path(),
+	);
+	assert_eq!(code, 0, "{stderr}");
+	assert!(stdout.contains("prelaunch-script-utf8-bom"), "{stdout}");
+	assert!(stdout.contains("mod=5201"), "{stdout}");
+	assert!(
+		stdout.contains("path=common/scripted_effects/effects.txt"),
+		"{stdout}"
+	);
+	assert!(stdout.contains("line=1"), "{stdout}");
+
+	let (code, _stdout, stderr) = run_foch(
+		&[
+			"check",
+			playlist_str.as_str(),
+			"--format",
+			"json",
+			"--output",
+			output_str.as_str(),
+			"--no-game-base",
+		],
+		tmp.path(),
+	);
+	assert_eq!(code, 0, "{stderr}");
+
+	let content = fs::read_to_string(output_path).expect("read json output");
+	let parsed: serde_json::Value = serde_json::from_str(&content).expect("deserialize result");
+	let findings = parsed["findings"].as_array().expect("findings array");
+	let finding = findings
+		.iter()
+		.find(|finding| finding["rule_id"] == "prelaunch-script-utf8-bom")
+		.unwrap_or_else(|| panic!("the finding is in the structured output: {content}"));
+	assert_eq!(finding["mod_id"], "5201");
+	assert_eq!(finding["path"], "common/scripted_effects/effects.txt");
+	assert_eq!(finding["line"], 1);
+
+	// The check reads the mod's files; it does not change them.
+	assert_eq!(
+		fs::read(&script_path).expect("read script"),
+		b"\xEF\xBB\xBFreset_governance_difficulty = {\n\talways = yes\n}\n"
+	);
+}
+
 #[test]
 fn check_rejects_removed_graph_flags() {
 	let tmp = TempDir::new().expect("temp dir");

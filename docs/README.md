@@ -10,6 +10,7 @@ contracts live here. Linear owns active work and dependencies.
 - [VS Code/LSP preview](lsp-0.1-preview.md) — editor setup and supported behavior.
 - [Inline EU4 runtime tests](foch-runtime-tests.md) — annotations, commands and the runner contract.
 - [Offline test layer](foch-offline-tests.md) — the no-game interpreted layer, its decompilation-pinned semantics catalog and its refusal discipline.
+- [Pre-launch diagnostics](prelaunch-diagnostics.md) — what a mod's files say about their encoding, their localisation entries and their decision containers before the game reads them.
 - [DLL plugin launch](../src/packages/foch-runtime/README.md) — Windows x64 packages, isolated deployment and actual status.
 - [Known issues](known-issues.md) — public limitations.
 

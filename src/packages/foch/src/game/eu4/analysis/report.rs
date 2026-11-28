@@ -17,14 +17,15 @@ pub fn render_text(result: &CheckResult, color: bool, channel: ChannelMode) -> S
 		result.advisory_findings.len()
 	));
 	lines.push(format!(
-		"analysis: text_documents={} parsed_files={} parse_errors={} scopes={} defs={} refs={} aliases={}",
+		"analysis: text_documents={} parsed_files={} parse_errors={} scopes={} defs={} refs={} aliases={} windows_1252_files={}",
 		result.analysis_meta.text_documents,
 		result.analysis_meta.parsed_files,
 		result.analysis_meta.parse_errors,
 		result.analysis_meta.scopes,
 		result.analysis_meta.symbol_definitions,
 		result.analysis_meta.symbol_references,
-		result.analysis_meta.alias_usages
+		result.analysis_meta.alias_usages,
+		result.analysis_meta.windows_1252_files
 	));
 	lines.push(format!(
 		"parse_families: clausewitz_mainline={{documents:{} failed:{} issues:{}}} localisation={{documents:{} failed:{} issues:{}}} csv={{documents:{} failed:{} issues:{}}} json={{documents:{} failed:{} issues:{}}}",

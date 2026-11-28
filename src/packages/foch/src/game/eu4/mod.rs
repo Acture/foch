@@ -7,6 +7,7 @@ pub(crate) mod cwt;
 pub mod derived_localisation;
 pub mod editor;
 pub mod gui;
+pub mod prelaunch;
 mod profile;
 pub mod scope;
 pub mod script;

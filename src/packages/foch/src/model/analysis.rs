@@ -101,6 +101,12 @@ pub struct AnalysisMeta {
 	pub symbol_definitions: usize,
 	pub symbol_references: usize,
 	pub alias_usages: usize,
+	/// The mod's files whose bytes are not UTF-8, which the game reads as
+	/// windows-1252. Their bytes are kept as they are: a translation mod
+	/// writes its CJK text as escape bytes for its font patch, and Foch
+	/// cannot tell those from bytes that were meant to be UTF-8. The count
+	/// is how many files the playset leaves open.
+	pub windows_1252_files: usize,
 }
 
 #[derive(

@@ -997,6 +997,10 @@ fn revalidate_generated_output(
 				analysis_mode: AnalysisMode::Semantic,
 				channel_mode: ChannelMode::All,
 				include_game_base,
+				// The validation pass reads the generated output, not the
+				// author's files: the pre-launch diagnostics would report the
+				// output's own bytes, which the merge wrote.
+				prelaunch_diagnostics: false,
 			},
 		)
 	});
