@@ -35,7 +35,7 @@ use crate::input::{
 	InputResolveError, InputScriptCache, ResolvedInput, ResolvedInputContributor, resolve_input,
 };
 use crate::merge::analyze::{
-	CancellationToken, MergeAnalysisStage, MergeProgress, ProgressObserver,
+	CancellationToken, MergeAnalysisStage, MergeProgress, OversizedUnitPolicy, ProgressObserver,
 };
 use crate::merge::backend::{GumtreePcsNwayBackend, MergeBackend};
 use crate::merge::conflict_view::ConflictView;
@@ -108,6 +108,9 @@ pub(crate) struct MergeMaterializeOptions {
 	/// Estimated memory, in bytes, that units being analyzed may use at once.
 	/// `None` derives it from this machine when materialization starts.
 	pub memory_budget: Option<u64>,
+	/// What to do when a unit's estimated working set exceeds the memory
+	/// budget.
+	pub oversized_unit_policy: OversizedUnitPolicy,
 }
 
 pub(crate) struct MaterializeOutput<'a> {
@@ -142,6 +145,7 @@ impl Default for MergeMaterializeOptions {
 			cancellation: CancellationToken::new(),
 			workers: NonZeroUsize::MIN,
 			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		}
 	}
 }
@@ -228,7 +232,7 @@ pub(crate) fn run_materialization_test(
 	// Resolve once and reuse: planning and materialization consume the same
 	// ResolvedInput snapshot.
 	let input_result = stage_log_with("resolve_input", || {
-		let result = resolve_input(&request, options.include_game_base);
+		let result = resolve_input(&request, options.include_game_base, &options.cancellation);
 		let summary = result
 			.as_ref()
 			.ok()
@@ -513,6 +517,7 @@ pub(crate) fn materialize_with_adaptations(
 			workers,
 			estimate: &estimate,
 			memory_budget,
+			oversized_unit_policy: options.oversized_unit_policy,
 			runs_here: &runs_here,
 			label: &label,
 		},
@@ -3219,6 +3224,7 @@ mod tests {
 		InputResolveError, InputResolveErrorKind, ResolvedInput, ResolvedInputContributor,
 	};
 	use crate::merge::MergeUnitKind;
+	use crate::merge::OversizedUnitPolicy;
 	use crate::merge::analyze::CancellationToken;
 	use crate::merge::model::{ExternalFileResolution, VanillaBaseMode};
 	use crate::merge::{MergeDisposition, MergeError};
@@ -4527,6 +4533,7 @@ mod tests {
 			workers: std::num::NonZeroUsize::new(4).unwrap(),
 			// Tests never depend on the memory of the machine running them.
 			memory_budget: Some(u64::MAX),
+			oversized_unit_policy: OversizedUnitPolicy::Allow,
 		}
 	}
 
@@ -4535,7 +4542,11 @@ mod tests {
 		out_dir: &Path,
 		options: MergeMaterializeOptions,
 	) -> MaterializedMerge {
-		let input_result = crate::input::resolve_input(&request, options.include_game_base);
+		let input_result = crate::input::resolve_input(
+			&request,
+			options.include_game_base,
+			&CancellationToken::new(),
+		);
 		let transaction =
 			super::OutputTransaction::begin(out_dir).expect("begin output transaction");
 		let staging_dir = transaction.staging_dir().to_path_buf();
@@ -4856,7 +4867,7 @@ mod tests {
 			}
 			let request: InputRequest = request_for(&playlist_path);
 			write_file(temp.path(), "eu4-game/version.txt", "1.37.5\n");
-			let mut input = crate::input::resolve_input(&request, false);
+			let mut input = crate::input::resolve_input(&request, false, &CancellationToken::new());
 			assert_eq!(
 				input.as_ref().unwrap().game_version.as_deref(),
 				Some("1.37.5")
@@ -4938,7 +4949,7 @@ mod tests {
 		}
 		let request: InputRequest = request_for(&playlist_path);
 		write_file(temp.path(), "eu4-game/version.txt", "1.37.5\n");
-		let mut input = crate::input::resolve_input(&request, false);
+		let mut input = crate::input::resolve_input(&request, false, &CancellationToken::new());
 		let plan: MergePlanResult =
 			super::freeze_path_plan(&mut input, false, &ResolutionMap::default());
 		let materialized: MaterializedMerge = materialize_analyzed_input(
@@ -5057,7 +5068,7 @@ mod tests {
 		);
 		let request: InputRequest = request_for(&playlist_path);
 		write_file(temp.path(), "eu4-game/version.txt", "1.37.5\n");
-		let mut input = crate::input::resolve_input(&request, false);
+		let mut input = crate::input::resolve_input(&request, false, &CancellationToken::new());
 		let plan: MergePlanResult =
 			super::freeze_path_plan(&mut input, false, &ResolutionMap::default());
 		// The reset is on the non-primary output.
@@ -5116,7 +5127,7 @@ mod tests {
 		let request: InputRequest = request_for(&playlist_path);
 		// No embedded rules for this version, so the module branch plans it.
 		write_file(temp.path(), "eu4-game/version.txt", "1.36.0\n");
-		let mut input = crate::input::resolve_input(&request, false);
+		let mut input = crate::input::resolve_input(&request, false, &CancellationToken::new());
 		let plan: MergePlanResult =
 			super::freeze_path_plan(&mut input, false, &ResolutionMap::default());
 		let module = plan
@@ -5188,7 +5199,7 @@ mod tests {
 		}
 		let request: InputRequest = request_for(&playlist_path);
 		write_file(temp.path(), "eu4-game/version.txt", "1.37.5\n");
-		let mut input = crate::input::resolve_input(&request, false);
+		let mut input = crate::input::resolve_input(&request, false, &CancellationToken::new());
 		let plan: MergePlanResult =
 			super::freeze_path_plan(&mut input, false, &ResolutionMap::default());
 		let materialized: MaterializedMerge = materialize_analyzed_input(

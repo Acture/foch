@@ -48,6 +48,8 @@ fn options(out_dir: PathBuf) -> MergeAnalysisOptions {
 		provenance: false,
 		merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 		retained_paths: None,
+		memory_budget: None,
+		oversized_unit_policy: OversizedUnitPolicy::default(),
 	}
 }
 

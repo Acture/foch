@@ -16,7 +16,7 @@ use foch::input::{Config, FileFilter, InputRequest};
 use foch::merge::{
 	AnalyzedMerge, CancellationToken, CommitAuthorization, CommitResult, ConflictDecision,
 	ConflictHandler, ConflictView, MergeAnalysisOptions, MergeDisposition, MergeUnitKind,
-	MergeUnitOutcome, NoopProgressObserver, analyze_merge,
+	MergeUnitOutcome, NoopProgressObserver, OversizedUnitPolicy, analyze_merge,
 };
 use static_modifiers::{CASES, OUTPUT, SOURCE, assert_output, source_bytes, write_manifest};
 use tempfile::TempDir;
@@ -91,6 +91,8 @@ fn static_modifiers_preserve_contributions_through_analyze_and_commit() {
 					playset_fingerprint: None,
 					merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 					retained_paths: None,
+					memory_budget: None,
+					oversized_unit_policy: OversizedUnitPolicy::default(),
 				},
 				&NoopProgressObserver,
 				&CancellationToken::default(),

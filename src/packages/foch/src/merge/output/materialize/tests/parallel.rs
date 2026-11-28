@@ -128,7 +128,8 @@ struct FrozenPlayset {
 impl FrozenPlayset {
 	fn freeze(root: &Path) -> Self {
 		let request: InputRequest = request_for(&root.join("playlist.json"));
-		let mut input: Result<ResolvedInput, InputResolveError> = resolve_input(&request, false);
+		let mut input: Result<ResolvedInput, InputResolveError> =
+			resolve_input(&request, false, &CancellationToken::new());
 		let plan: MergePlanResult = freeze_path_plan(&mut input, false, &ResolutionMap::default());
 		assert!(!plan.has_fatal_errors(), "{:?}", plan.fatal_errors);
 		Self {
@@ -144,7 +145,7 @@ impl FrozenPlayset {
 	/// earlier run of the same test already parsed.
 	fn fresh_input(&self) -> Result<ResolvedInput, InputResolveError> {
 		let mut input: Result<ResolvedInput, InputResolveError> =
-			resolve_input(&self.request, false);
+			resolve_input(&self.request, false, &CancellationToken::new());
 		let plan: MergePlanResult = freeze_path_plan(&mut input, false, &ResolutionMap::default());
 		assert_eq!(
 			serde_json::to_value(&plan.paths).unwrap(),

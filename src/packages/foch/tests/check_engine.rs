@@ -1,6 +1,9 @@
 use foch::check::{run_checks, run_checks_with_options};
 use foch::input::{CheckOptions, Config, InputRequest, resolve_input_summary};
-use foch::merge::{CancellationToken, MergeAnalysisOptions, NoopProgressObserver, analyze_merge};
+use foch::merge::{
+	CancellationToken, MergeAnalysisOptions, NoopProgressObserver, OversizedUnitPolicy,
+	analyze_merge,
+};
 use foch::model::{
 	CheckResult, Finding, GamePath, GamePathBuf, MergePlanEntry, MergePlanResult,
 	MergePlanStrategy, MergePlanTarget, MergeReport, MergeReportStatus, MergeReportValidation,
@@ -172,6 +175,8 @@ fn run_merge_plan_no_base(request: InputRequest) -> MergePlanResult {
 			provenance: false,
 			merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 			retained_paths: None,
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 		&NoopProgressObserver,
 		&CancellationToken::new(),

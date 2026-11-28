@@ -9,6 +9,7 @@ use crate::check::runtime::{
 };
 use crate::input::request::InputRequest;
 use crate::input::resolve_input;
+use crate::merge::analyze::CancellationToken;
 use crate::model::{GamePath, GamePathBuf, SymbolKind};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -413,9 +414,13 @@ fn build_input_mod_deps_graph(
 		);
 	}
 
-	let input = resolve_input(request, state.base_game_mod_id.is_some())
-		.map_err(|err| err.message)
-		.ok();
+	let input = resolve_input(
+		request,
+		state.base_game_mod_id.is_some(),
+		&CancellationToken::new(),
+	)
+	.map_err(|err| err.message)
+	.ok();
 	if let Some(input) = input {
 		let mut id_lookup = HashMap::<String, String>::new();
 		let mut name_lookup = HashMap::<String, String>::new();

@@ -17,6 +17,7 @@ use crate::game::eu4::script::parse_cache::parse_clausewitz_for_path;
 use crate::game::eu4::script::parser::repair_text_edits;
 use crate::game::eu4::text::{TextEdit, decode_paradox_bytes, reencode_paradox_bytes};
 use crate::input::request::InputRequest;
+use crate::merge::CancellationToken;
 use crate::merge::transform::input::{repair_text, reviewed_definition_lines};
 use crate::model::{GamePath, GamePathBuf};
 use crate::project::{Project, render_repairs_toml};
@@ -141,7 +142,7 @@ pub fn plan_repairs(
 	project: &Project,
 	options: FixOptions,
 ) -> Result<RepairPlan, RepairError> {
-	let input = crate::input::resolve_input(request, false)
+	let input = crate::input::resolve_input(request, false, &CancellationToken::new())
 		.map_err(|error| RepairError(error.to_string()))?;
 	let mut targets = BTreeMap::<(String, GamePathBuf), PathBuf>::new();
 	for (candidate, snapshot) in input.mods.iter().zip(&input.mod_snapshots) {

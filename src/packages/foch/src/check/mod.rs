@@ -15,6 +15,7 @@ use crate::input::{
 	InputResolveErrorKind, LoadedModSnapshot, ResolvedInput, ResolvedInputContributor,
 	resolve_input,
 };
+use crate::merge::CancellationToken;
 use crate::merge::dag::{ModDag, ModId, build_mod_dag};
 use crate::merge::namespace::{
 	KeyContributor, build_family_key_index, detect_key_conflicts, group_by_family,
@@ -86,7 +87,13 @@ pub fn run_checks_with_options(request: InputRequest, options: CheckOptions) -> 
 
 	let resolved = run_progress_stage(
 		"resolve input",
-		|| resolve_input(&request, options.include_game_base),
+		|| {
+			resolve_input(
+				&request,
+				options.include_game_base,
+				&CancellationToken::new(),
+			)
+		},
 		|res| match res {
 			Ok(input) => {
 				let cache_hits = input

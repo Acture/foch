@@ -5,6 +5,7 @@ use crate::check::runtime::{
 use crate::game::eu4::content::{ContentFamilyDescriptor, eu4};
 use crate::input::request::InputRequest;
 use crate::input::{ResolvedInput, resolve_input};
+use crate::merge::CancellationToken;
 use crate::model::{
 	AliasUsage, GamePath, GamePathBuf, KeyUsage, ResourceReference, ScalarAssignment, ScopeKind,
 	ScopeNode, SymbolReference,
@@ -218,7 +219,14 @@ pub(crate) fn run_semantic_graph_with_options(
 	let input = run_progress_stage(
 		&family_id,
 		"resolve input",
-		|| resolve_input(&request, options.include_game_base).map_err(|err| err.message),
+		|| {
+			resolve_input(
+				&request,
+				options.include_game_base,
+				&CancellationToken::new(),
+			)
+			.map_err(|err| err.message)
+		},
 		summarize_input,
 	)
 	.map_err(boxed_err)?;

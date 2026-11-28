@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::merge::analyze::CancellationToken;
+use crate::merge::analyze::{CancellationToken, OversizedUnitPolicy};
 use crate::merge::error::MergeError;
 use crate::merge::progress::{self, UnitProgress};
 
@@ -45,8 +45,11 @@ pub(super) struct UnitSchedule<'a> {
 	pub(super) estimate: &'a dyn Fn(usize) -> u64,
 	/// Estimated memory the units handed to workers may use at once. A unit
 	/// is handed over only while its estimate fits beside those not yet
-	/// finished; one larger than the whole budget runs alone.
+	/// finished; one larger than the whole budget runs alone (unless
+	/// `oversized_unit_policy` is `Block`).
 	pub(super) memory_budget: u64,
+	/// How to handle a unit whose estimate exceeds the memory budget.
+	pub(super) oversized_unit_policy: OversizedUnitPolicy,
 	/// Units with nothing worth handing to a worker; the coordinator analyzes
 	/// them itself when their turn to be applied comes.
 	pub(super) runs_here: &'a dyn Fn(usize) -> bool,
@@ -357,7 +360,29 @@ fn coordinate<T: Send>(
 	// in the plan otherwise starts only when the window reaches it, and holds
 	// the window full while every other worker waits for it.
 	let mut dispatched_early: BTreeSet<usize> = BTreeSet::new();
-	for (index, estimate) in largest_units(schedule) {
+	let (fit, oversized) = largest_units(schedule);
+	if schedule.oversized_unit_policy == OversizedUnitPolicy::Block && !oversized.is_empty() {
+		let details: Vec<String> = oversized
+			.iter()
+			.map(|&(index, estimate)| {
+				format!(
+					"{} needs {:.1} MiB",
+					(schedule.label)(index),
+					estimate as f64 / (1024.0 * 1024.0)
+				)
+			})
+			.collect();
+		return Err(MergeError::ResourceInsufficient {
+			message: format!(
+				"memory budget {:.1} MiB ({} workers) is too small: {}. \
+				Consider raising the budget, reducing workers, or using --oversized-unit-policy allow.",
+				schedule.memory_budget as f64 / (1024.0 * 1024.0),
+				schedule.workers,
+				details.join("; ")
+			),
+		});
+	}
+	for (index, estimate) in fit {
 		if unfinished_bytes > 0
 			&& unfinished_bytes.saturating_add(estimate) > schedule.memory_budget
 		{
@@ -382,6 +407,19 @@ fn coordinate<T: Send>(
 					Some((index, estimate)) if index == next_dispatch => estimate,
 					_ => (schedule.estimate)(next_dispatch),
 				};
+				if estimate > schedule.memory_budget
+					&& schedule.oversized_unit_policy == OversizedUnitPolicy::Block
+				{
+					return Err(MergeError::ResourceInsufficient {
+						message: format!(
+							"{} needs {:.1} MiB but the memory budget is {:.1} MiB. \
+							Consider raising the budget, reducing workers, or using --oversized-unit-policy allow.",
+							(schedule.label)(next_dispatch),
+							estimate as f64 / (1024.0 * 1024.0),
+							schedule.memory_budget as f64 / (1024.0 * 1024.0)
+						),
+					});
+				}
 				if unfinished_bytes > 0
 					&& unfinished_bytes.saturating_add(estimate) > schedule.memory_budget
 				{
@@ -464,15 +502,24 @@ fn coordinate<T: Send>(
 }
 
 /// The worker-run units with the largest estimates, one per worker, largest
-/// first, with their estimates.
-fn largest_units(schedule: &UnitSchedule<'_>) -> Vec<(usize, u64)> {
+/// first, with their estimates, and any units too large for the budget.
+#[allow(clippy::type_complexity)]
+fn largest_units(schedule: &UnitSchedule<'_>) -> (Vec<(usize, u64)>, Vec<(usize, u64)>) {
 	let mut units = (0..schedule.count)
 		.filter(|&index| !(schedule.runs_here)(index))
 		.map(|index| (index, (schedule.estimate)(index)))
 		.collect::<Vec<_>>();
 	units.sort_by_key(|&(index, estimate)| (std::cmp::Reverse(estimate), index));
-	units.truncate(schedule.workers.get());
-	units
+	let mut fit = Vec::with_capacity(schedule.workers.get().min(units.len()));
+	let mut oversized = Vec::new();
+	for (index, estimate) in units {
+		if fit.len() < schedule.workers.get() && estimate <= schedule.memory_budget {
+			fit.push((index, estimate));
+		} else if estimate > schedule.memory_budget {
+			oversized.push((index, estimate));
+		}
+	}
+	(fit, oversized)
 }
 
 /// Print the units that have run for a long time, oldest first. Returns
@@ -531,6 +578,7 @@ fn workers_exited() -> MergeError {
 #[cfg(test)]
 mod tests {
 	use super::{PENDING_UNITS_PER_WORKER, UnitSchedule, run_units};
+	use crate::merge::OversizedUnitPolicy;
 	use crate::merge::analyze::CancellationToken;
 	use crate::merge::error::MergeError;
 	use crate::merge::error::MergeErrorSubject;
@@ -616,6 +664,7 @@ mod tests {
 			workers: workers(worker_count),
 			estimate: &no_estimate,
 			memory_budget: u64::MAX,
+			oversized_unit_policy: OversizedUnitPolicy::Allow,
 			runs_here: &on_workers,
 			label: &label,
 		}
@@ -995,6 +1044,7 @@ mod tests {
 			&UnitSchedule {
 				estimate: &|_| 10,
 				memory_budget: 25,
+				oversized_unit_policy: OversizedUnitPolicy::Allow,
 				..schedule(count, 3)
 			},
 			&analyze,
@@ -1029,6 +1079,7 @@ mod tests {
 			&UnitSchedule {
 				estimate: &|index| estimates[index],
 				memory_budget: 25,
+				oversized_unit_policy: OversizedUnitPolicy::Allow,
 				..schedule(2, 2)
 			},
 			&analyze,
@@ -1061,6 +1112,7 @@ mod tests {
 			&UnitSchedule {
 				estimate: &|index| estimates[index],
 				memory_budget: 25,
+				oversized_unit_policy: OversizedUnitPolicy::Allow,
 				..schedule(5, 3)
 			},
 			&analyze,
@@ -1255,5 +1307,133 @@ mod tests {
 		)
 		.unwrap();
 		assert_eq!(applied.len(), 4);
+	}
+
+	#[test]
+	fn oversized_unit_block_policy_returns_resource_insufficient() {
+		let cancellation: CancellationToken = CancellationToken::new();
+		let runs_here = |_: usize| false;
+		let label = |index: usize| format!("unit-{index}");
+		let estimate = |index: usize| -> u64 {
+			// Unit 0 fits, unit 1 is oversized.
+			if index == 0 { 1 } else { 1000 }
+		};
+		let schedule = UnitSchedule {
+			count: 2,
+			workers: NonZeroUsize::new(2).unwrap(),
+			estimate: &estimate,
+			memory_budget: 500,
+			oversized_unit_policy: OversizedUnitPolicy::Block,
+			runs_here: &runs_here,
+			label: &label,
+		};
+		let mut applied: Vec<usize> = Vec::new();
+		let result = run_units(
+			&schedule,
+			&cancellation,
+			&|index: usize| index,
+			&mut |index: usize| index,
+			&|_: &usize| false,
+			&mut |index, analysis| {
+				applied.push(analysis);
+				assert_eq!(index, analysis);
+				Ok(())
+			},
+		);
+		match result {
+			Err(MergeError::ResourceInsufficient { message }) => {
+				assert!(
+					message.contains("unit-1"),
+					"must name oversized unit: {message}"
+				);
+				assert!(message.contains("needs"), "must state estimate: {message}");
+				assert!(message.contains("MiB"), "must state budget: {message}");
+			}
+			other => panic!("expected ResourceInsufficient, got {other:?}"),
+		}
+		assert!(
+			applied.is_empty(),
+			"no unit should be applied with Block policy"
+		);
+	}
+
+	#[test]
+	fn oversized_unit_allow_policy_runs_alone() {
+		let cancellation: CancellationToken = CancellationToken::new();
+		let runs_here = |_: usize| false;
+		let label = |index: usize| format!("unit-{index}");
+		let estimate = |index: usize| -> u64 { if index == 0 { 100 } else { 1000 } };
+		let schedule = UnitSchedule {
+			count: 2,
+			workers: NonZeroUsize::new(2).unwrap(),
+			estimate: &estimate,
+			memory_budget: 500,
+			oversized_unit_policy: OversizedUnitPolicy::Allow,
+			runs_here: &runs_here,
+			label: &label,
+		};
+		let mut applied: Vec<usize> = Vec::new();
+		run_units(
+			&schedule,
+			&cancellation,
+			&|index: usize| index,
+			&mut |index: usize| index,
+			&|_: &usize| false,
+			&mut |index, analysis| {
+				applied.push(analysis);
+				assert_eq!(index, analysis);
+				Ok(())
+			},
+		)
+		.unwrap();
+		// The oversized unit (unit 1) runs alone; unit 0 runs when the window
+		// reaches it and there is room.
+		assert_eq!(applied.len(), 2, "both units should be applied");
+	}
+
+	#[test]
+	fn memory_budget_dispatch_loop_blocks_oversized_with_block_policy() {
+		// With 3 units and 2 workers, the largest_units early dispatch picks
+		// the 2 largest. Unit 2 (estimate 600, >budget) is not in the top 2
+		// largest, so it reaches the dispatch loop where the Block check
+		// catches it before dispatching.
+		let cancellation: CancellationToken = CancellationToken::new();
+		let runs_here = |_: usize| false;
+		let label = |index: usize| format!("unit-{index}");
+		let estimate = |index: usize| -> u64 {
+			match index {
+				0 => 100,
+				1 => 200,
+				_ => 600,
+			}
+		};
+		let schedule = UnitSchedule {
+			count: 3,
+			workers: NonZeroUsize::new(2).unwrap(),
+			estimate: &estimate,
+			memory_budget: 500,
+			oversized_unit_policy: OversizedUnitPolicy::Block,
+			runs_here: &runs_here,
+			label: &label,
+		};
+		let mut applied: Vec<usize> = Vec::new();
+		let result = run_units(
+			&schedule,
+			&cancellation,
+			&|index: usize| index,
+			&mut |index: usize| index,
+			&|_: &usize| false,
+			&mut |index, analysis| {
+				applied.push(analysis);
+				assert_eq!(index, analysis);
+				Ok(())
+			},
+		);
+		match result {
+			Err(MergeError::ResourceInsufficient { message }) => {
+				assert!(message.contains("unit-2"), "must name unit: {message}");
+			}
+			other => panic!("expected ResourceInsufficient, got {other:?}"),
+		}
 	}
 }

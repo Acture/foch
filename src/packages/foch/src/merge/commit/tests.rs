@@ -12,6 +12,7 @@ use crate::game::eu4::base::snapshot::{
 use crate::input::FileFilter;
 use crate::input::config::Config;
 use crate::input::request::InputRequest;
+use crate::merge::OversizedUnitPolicy;
 use crate::merge::analyze::merge_execution_result;
 use crate::merge::analyze::{
 	CancellationToken, MergeAnalysisOptions, NoopProgressObserver, analyze_merge,
@@ -50,6 +51,8 @@ fn passthrough_options(out_dir: PathBuf) -> MergeAnalysisOptions {
 		provenance: false,
 		merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 		retained_paths: None,
+		memory_budget: None,
+		oversized_unit_policy: OversizedUnitPolicy::default(),
 	}
 }
 
@@ -625,6 +628,8 @@ fn empty_target_options(out_dir: PathBuf) -> MergeAnalysisOptions {
 		provenance: false,
 		merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 		retained_paths: None,
+		memory_budget: None,
+		oversized_unit_policy: OversizedUnitPolicy::default(),
 	}
 }
 

@@ -187,6 +187,8 @@ fn retained_governments_merge_includes_complete_version_bound_base_module() {
 				]
 				.map(|path| foch::model::GamePathBuf::parse(path).expect("valid game path")),
 			)),
+			memory_budget: None,
+			oversized_unit_policy: foch::merge::OversizedUnitPolicy::default(),
 		},
 	)
 	.expect("merge synthetic base-aware module");

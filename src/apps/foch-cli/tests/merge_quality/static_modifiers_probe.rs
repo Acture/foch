@@ -145,6 +145,8 @@ fn workshop_static_modifiers_product_probe() {
 			provenance: true,
 			merge_workers: foch::merge::default_merge_workers(),
 			retained_paths: Some(retained),
+			memory_budget: None,
+			oversized_unit_policy: foch::merge::OversizedUnitPolicy::default(),
 		},
 		&NoopProgressObserver,
 		&CancellationToken::default(),

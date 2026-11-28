@@ -8,6 +8,7 @@ use crate::game::eu4::script::{
 };
 use crate::input::request::InputRequest;
 use crate::input::{InputResolveErrorKind, ResolvedInput, ResolvedInputContributor, resolve_input};
+use crate::merge::analyze::CancellationToken;
 use crate::model::{GamePath, GamePathBuf, SemanticIndex, SymbolKind, SymbolReference};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
@@ -53,13 +54,14 @@ pub(crate) fn build_runtime_state_for_request(
 	request: &InputRequest,
 	include_game_base: bool,
 ) -> Result<RuntimeState, String> {
-	let input = resolve_input(request, include_game_base).map_err(|err| {
-		if err.kind == InputResolveErrorKind::PlaylistFormat {
-			"failed to parse Playset JSON".to_string()
-		} else {
-			err.message
-		}
-	})?;
+	let input =
+		resolve_input(request, include_game_base, &CancellationToken::new()).map_err(|err| {
+			if err.kind == InputResolveErrorKind::PlaylistFormat {
+				"failed to parse Playset JSON".to_string()
+			} else {
+				err.message
+			}
+		})?;
 	build_runtime_state_from_input(&input)
 }
 

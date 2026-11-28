@@ -16,6 +16,8 @@ use crate::game::eu4::content::{
 use crate::game::eu4::script::documents::classify_document_family;
 use crate::input::config::Config;
 use crate::input::request::{InputRequest, InputSource};
+use crate::merge::analyze::CancellationToken;
+use crate::merge::error::MergeError;
 use crate::model::{
 	DocumentFamily, GamePath, GamePathBuf, GamePathError, MergePlanContributor, MergeUnitId,
 	ModCandidate, ProductInputManifest, ProductInputMod,
@@ -884,14 +886,19 @@ pub(crate) fn build_input_inventory_for_paths(
 pub(crate) fn resolve_input(
 	request: &InputRequest,
 	include_game_base: bool,
+	cancellation: &CancellationToken,
 ) -> Result<ResolvedInput, InputResolveError> {
 	let inventory = build_input_inventory(request, include_game_base)?;
-	resolve_input_from_inventory(inventory)
+	resolve_input_from_inventory(inventory, cancellation)
 }
 
 pub(crate) fn resolve_input_from_inventory(
 	inventory: InputInventory,
+	cancellation: &CancellationToken,
 ) -> Result<ResolvedInput, InputResolveError> {
+	cancellation
+		.check()
+		.map_err(|e| cancel_err(e, &inventory.playlist_path))?;
 	let InputInventory {
 		playlist_path,
 		playlist,
@@ -933,29 +940,34 @@ pub(crate) fn resolve_input_from_inventory(
 		}
 		_ => None,
 	};
-	let mut mod_snapshots: Vec<Option<LoadedModSnapshot>> = mods
-		.iter()
-		.enumerate()
-		.map(|(idx, mod_item)| {
-			load_or_build_mod_snapshot(
-				playlist.game.key(),
-				mod_item,
-				&snapshot_filter,
-				mod_hashes.get(idx).and_then(|hash| hash.as_deref()),
-			)
-			.map_err(|error| InputResolveError {
-				kind: InputResolveErrorKind::Io,
-				path: mod_item
-					.root_path
-					.clone()
-					.unwrap_or_else(|| playlist_path.clone()),
-				message: format!(
-					"failed to load semantic snapshot for {}: {error}",
-					mod_item.mod_id
-				),
-			})
-		})
-		.collect::<Result<_, _>>()?;
+	let mut mod_snapshots: Vec<Option<LoadedModSnapshot>> = Vec::with_capacity(mods.len());
+	for (idx, mod_item) in mods.iter().enumerate() {
+		// Check cancellation every 8 mods; snapshot loading is I/O-heavy and
+		// a playset with dozens of large mods can take minutes.
+		if idx % 8 == 0 {
+			cancellation
+				.check()
+				.map_err(|e| cancel_err(e, &playlist_path))?;
+		}
+		let snapshot = load_or_build_mod_snapshot(
+			playlist.game.key(),
+			mod_item,
+			&snapshot_filter,
+			mod_hashes.get(idx).and_then(|hash| hash.as_deref()),
+		)
+		.map_err(|error| InputResolveError {
+			kind: InputResolveErrorKind::Io,
+			path: mod_item
+				.root_path
+				.clone()
+				.unwrap_or_else(|| playlist_path.clone()),
+			message: format!(
+				"failed to load semantic snapshot for {}: {error}",
+				mod_item.mod_id
+			),
+		})?;
+		mod_snapshots.push(snapshot);
+	}
 	// Descriptor metadata affects dependency and replace-path semantics, but it
 	// is not needed to address an ACF-keyed semantic snapshot. Keep this read
 	// after every process/disk snapshot lookup so a warm run never touches a
@@ -1020,6 +1032,9 @@ pub(crate) fn resolve_input_from_inventory(
 				})?;
 		}
 	}
+	cancellation
+		.check()
+		.map_err(|e| cancel_err(e, &playlist_path))?;
 	let mut file_inventory = build_file_inventory(
 		&playlist,
 		&mods,
@@ -1036,6 +1051,9 @@ pub(crate) fn resolve_input_from_inventory(
 		&file_inventory,
 	)?;
 	inject_synthetic_bases(&mut file_inventory);
+	cancellation
+		.check()
+		.map_err(|e| cancel_err(e, &playlist_path))?;
 	let script_cache = InputScriptCache::from_parts(
 		&mods,
 		&mod_snapshots,
@@ -1062,6 +1080,23 @@ pub(crate) fn resolve_input_from_inventory(
 		requested_retained_paths,
 		effective_retained_paths,
 	})
+}
+
+/// Map a cancellation error into an [`InputResolveError`] so callers that
+/// receive cancellation during input resolution get the expected error type.
+fn cancel_err(error: MergeError, path: &Path) -> InputResolveError {
+	match error {
+		MergeError::Cancelled => InputResolveError {
+			kind: InputResolveErrorKind::Io,
+			path: path.to_path_buf(),
+			message: "merge analysis cancelled".to_string(),
+		},
+		_ => InputResolveError {
+			kind: InputResolveErrorKind::Io,
+			path: path.to_path_buf(),
+			message: format!("{error}"),
+		},
+	}
 }
 
 fn verify_absent_semantic_bases(
@@ -1858,8 +1893,12 @@ path = "alias_mod"
 		)
 		.expect("write manifest");
 
-		let error = resolve_input(&request_for_manifest(&manifest_path), false)
-			.expect_err("an unportable mod file must fail input resolution");
+		let error = resolve_input(
+			&request_for_manifest(&manifest_path),
+			false,
+			&CancellationToken::new(),
+		)
+		.expect_err("an unportable mod file must fail input resolution");
 
 		assert_eq!(error.kind, InputResolveErrorKind::Io);
 		assert_eq!(error.path, mod_root);
@@ -1908,8 +1947,12 @@ path = "alpha"
 		)
 		.expect("write manifest");
 
-		let input = resolve_input(&request_for_manifest(&manifest_path), false)
-			.expect("two mods sharing a game path resolve");
+		let input = resolve_input(
+			&request_for_manifest(&manifest_path),
+			false,
+			&CancellationToken::new(),
+		)
+		.expect("two mods sharing a game path resolve");
 
 		let key = game_path("common/ideas/x.txt");
 		assert_eq!(input.file_inventory.keys().collect::<Vec<_>>(), vec![&key]);
@@ -2573,7 +2616,8 @@ path = "governments_mod"
 		assert!(inventory.mods[0].descriptor.is_none());
 		assert!(inventory.mods[0].descriptor_error.is_none());
 		assert_eq!(inventory.requested_retained_paths, Some(requested));
-		let input = resolve_input_from_inventory(inventory).expect("resolve input");
+		let input = resolve_input_from_inventory(inventory, &CancellationToken::new())
+			.expect("resolve input");
 		assert_eq!(
 			input.mods[0]
 				.descriptor
@@ -2633,7 +2677,7 @@ path = "mod-a"
 			Some(&requested),
 		)
 		.unwrap();
-		let input = resolve_input_from_inventory(inventory).unwrap();
+		let input = resolve_input_from_inventory(inventory, &CancellationToken::new()).unwrap();
 		assert_eq!(input.game_version.as_deref(), Some("1.37.5"));
 		assert_eq!(input.cache_game_version.as_deref(), Some("eu4 1.37.5"));
 		assert_eq!(input.requested_retained_paths, Some(requested));
@@ -2716,7 +2760,8 @@ path = "mod-a"
 		let request = request_for_manifest(&manifest);
 
 		for error in [
-			resolve_input(&request, false).expect_err("resolution must stop"),
+			resolve_input(&request, false, &CancellationToken::new())
+				.expect_err("resolution must stop"),
 			resolve_input_summary(&request).expect_err("the summary reads descriptors too"),
 		] {
 			assert_eq!(error.kind, InputResolveErrorKind::Io, "{error}");
@@ -2760,6 +2805,7 @@ path = "mod-a"
 		let error = resolve_input(
 			&InputRequest::from_playset_path(paradox_dir.join("dlc_load.json"), Config::default()),
 			false,
+			&CancellationToken::new(),
 		)
 		.expect_err("the mod's own replace_path stops resolution");
 
