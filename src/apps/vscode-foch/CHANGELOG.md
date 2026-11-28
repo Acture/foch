@@ -12,3 +12,4 @@
 - Adds `fochLsp.showGameDiagnostics` (on by default); turning it off hides problems the game's own files already have.
 - Labels each problem with what decided it: `cwtools` for a vendored CWTools rule, `foch-cwtools` for foch's supplementary rules or its refinement of a rule, `foch-detect` for foch's own reading of how the game loads a file, and `foch` for parse errors and cross-mod findings.
 - Adds a release smoke check for package metadata, bundle layout, and the bundled server's LSP initialize/shutdown handshake.
+- Routes the project manifest (`foch.toml`) to the language server, which reports the manifest's problems (unknown fields, duplicate overrides, invalid conditions) at the place they sit at, and offers to name a `[[gui.visibility]]` override with the button the GUI migration keeps in the GUI.

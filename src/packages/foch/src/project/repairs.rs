@@ -1,6 +1,6 @@
 //! Reviewed syntax repairs of mod script files, bound to the exact source.
 
-use super::ConfigError;
+use super::problems::{ProblemAnchor, ProjectProblem};
 use super::transform::{SourceEdit, validate_edits};
 use crate::game::eu4::script::documents::classify_document_family;
 use crate::model::{DocumentFamily, GamePath};
@@ -20,14 +20,31 @@ pub struct SourceRepairEntry {
 	pub edits: Vec<SourceEdit>,
 }
 
-pub(super) fn validate_repairs(entries: &[SourceRepairEntry]) -> Result<(), ConfigError> {
+/// Every problem of the repair configuration, each anchored where it sits.
+pub(super) fn repairs_problems(entries: &[SourceRepairEntry]) -> Vec<ProjectProblem> {
+	let mut problems = Vec::new();
 	let mut files = BTreeSet::new();
-	for entry in entries {
+	for (index, entry) in entries.iter().enumerate() {
+		let anchor = ProblemAnchor::Entry {
+			section: "repairs",
+			index,
+		};
 		if entry.mod_id.is_empty() || entry.mod_id.trim() != entry.mod_id {
-			return Err(invalid("mod must be a nonempty contributor identity"));
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				invalid_message("mod must be a nonempty contributor identity"),
+			));
 		}
-		let path = GamePath::new(&entry.file)
-			.map_err(|error| invalid(format!("file `{}`: {error}", entry.file)))?;
+		let path = match GamePath::new(&entry.file) {
+			Ok(path) => path,
+			Err(error) => {
+				problems.push(ProjectProblem::error(
+					anchor.clone(),
+					invalid_message(format!("file `{}`: {error}", entry.file)),
+				));
+				continue;
+			}
+		};
 		// Only a Clausewitz script is read through the script cache the
 		// repair is laid over; localisation, CSV and JSON are not, and a
 		// Lua defines file is read by a Lua interpreter, never repaired.
@@ -36,10 +53,13 @@ pub(super) fn validate_repairs(entries: &[SourceRepairEntry]) -> Result<(), Conf
 				.extension()
 				.is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
 		{
-			return Err(invalid(format!(
-				"file `{}` must be a Clausewitz script: not Lua, localisation, CSV or JSON",
-				entry.file
-			)));
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				invalid_message(format!(
+					"file `{}` must be a Clausewitz script: not Lua, localisation, CSV or JSON",
+					entry.file
+				)),
+			));
 		}
 		if entry.sha256.len() != 64
 			|| !entry
@@ -47,19 +67,33 @@ pub(super) fn validate_repairs(entries: &[SourceRepairEntry]) -> Result<(), Conf
 				.bytes()
 				.all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 		{
-			return Err(invalid(
-				"sha256 must contain 64 lowercase hexadecimal digits",
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				invalid_message("sha256 must contain 64 lowercase hexadecimal digits"),
 			));
 		}
 		if !files.insert((&entry.mod_id, &entry.file)) {
-			return Err(invalid(format!(
-				"duplicate repair entry for {}:{}",
-				entry.mod_id, entry.file
-			)));
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				invalid_message(format!(
+					"duplicate repair entry for {}:{}",
+					entry.mod_id, entry.file
+				)),
+			));
 		}
-		validate_edits(&entry.edits).map_err(invalid)?;
+		if let Err(error) = validate_edits(&entry.edits) {
+			problems.push(ProjectProblem::error(
+				anchor.clone(),
+				invalid_message(error),
+			));
+		}
 	}
-	Ok(())
+	problems
+}
+
+/// The message of a repair configuration problem.
+fn invalid_message(message: impl Into<String>) -> String {
+	format!("invalid repair configuration: {}", message.into())
 }
 
 /// Content identity of the repairs, independent of entry and edit order.
@@ -115,13 +149,9 @@ pub fn render_repairs_toml(entries: &[SourceRepairEntry]) -> String {
 	toml::to_string(&Repairs { repairs: entries }).expect("repairs serialize as TOML")
 }
 
-fn invalid(message: impl Into<String>) -> ConfigError {
-	ConfigError::new(format!("invalid repair configuration: {}", message.into()))
-}
-
 #[cfg(test)]
 mod tests {
-	use super::validate_repairs;
+	use super::repairs_problems;
 	use crate::project::Project;
 
 	fn config(file: &str, sha256: &str) -> String {
@@ -135,7 +165,7 @@ mod tests {
 		let sha = "a".repeat(64);
 		let project: Project = toml::from_str(&config("events/b.txt", &sha)).unwrap();
 		assert_eq!(project.repairs.len(), 1);
-		assert!(validate_repairs(&project.repairs).is_ok());
+		assert!(repairs_problems(&project.repairs).is_empty());
 		for (file, sha256) in [
 			("common/defines/b.lua", sha.as_str()),
 			("localisation/b_l_english.yml", sha.as_str()),

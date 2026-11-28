@@ -75,12 +75,20 @@ The `0.1.0` preview is acceptable when the repository proves:
   flags, and localisation keys whose every indexed occurrence is an exact
   identifier span; and
 - syntax repair code actions, with preferred fixes only for unambiguous repairs
-  and explicit review for uncertain repairs.
+  and explicit review for uncertain repairs;
+- the project manifest (`foch.toml`) read as a manifest rather than as a mod's
+  script: unknown fields, duplicate overrides and invalid conditions are
+  reported at the place they sit at, the same findings `foch manifest` prints;
+  and a `[[gui.visibility]]` override that names no button can be named with
+  the button the GUI migration keeps in the GUI, prefilled with the mod that
+  owns it.
 
 Current gates:
 
 ```fish
 cargo test -p foch-cli lsp
+cargo test -p foch-cli manifest_cli
+cargo test -p foch-cli lsp_manifest
 cargo test --workspace
 bun run --cwd src/apps/vscode-foch test
 bun run --cwd src/apps/vscode-foch package:vsix
@@ -90,7 +98,8 @@ bun run --cwd src/apps/vscode-foch package:vsix
 
 - formatting
 - semantic tokens
-- broad write actions beyond localisation stubs and proposed syntax repairs
+- broad write actions beyond localisation stubs, proposed syntax repairs and
+  naming a visibility override
 - non-EU4 game support
 - automatic-merge reliability for arbitrary modlists
 - feature-count parity with another Paradox editor extension
@@ -134,6 +143,9 @@ or parse-only demo must not be presented as supported game behavior.
 Useful source references:
 
 - `src/packages/foch-lsp/src/lib.rs` — server capabilities and tests
+- `src/packages/foch-lsp/src/manifest.rs` — the project manifest in the editor
+- `src/packages/foch/src/project/diagnostics.rs` — the manifest's problems,
+  with the place each one sits at
 - `src/packages/foch/src/game/schema` — reusable CWT syntax/query machinery
 - `src/packages/foch/src/game/eu4/editor` — concrete EU4 schema interpretation
 - `src/apps/vscode-foch/extension.js` — client wiring and commands

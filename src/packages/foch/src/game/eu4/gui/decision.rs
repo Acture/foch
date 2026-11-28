@@ -245,6 +245,26 @@ pub fn decision_route(
 	plan
 }
 
+/// The actions the migration keeps in the GUI, with the reasons it gives.
+///
+/// The route refuses an action whose extraction is incomplete, or whose host
+/// binds `ROOT` to something else. Such an action stays where the mod put
+/// it, and a `[[gui.visibility]]` override is the only way to keep its
+/// condition: the editor offers the same names the merge reports.
+pub fn kept_in_gui(catalog: &FeatureCatalog) -> Vec<(String, Vec<String>)> {
+	catalog
+		.actions()
+		.into_iter()
+		.filter_map(|(name, result)| match result {
+			Err(reason) => Some((name, vec![reason])),
+			Ok(feature) => {
+				let reasons = refusal_reasons(&feature);
+				(!reasons.is_empty()).then_some((name, reasons))
+			}
+		})
+		.collect()
+}
+
 fn main_decision(
 	main: &Main,
 	entries: Vec<Entry>,

@@ -202,6 +202,16 @@ impl<'a, N> BoundContext<'a, N> {
 		&self.scopes
 	}
 
+	/// The same block, running in `scopes` instead of the ones it was bound
+	/// with. A block read outside a file starts in the scope its context
+	/// gives it, which the schema does not know.
+	pub(crate) fn with_scopes(&self, scopes: Vec<String>) -> Self {
+		Self {
+			scopes: Rc::new(scopes),
+			..self.clone()
+		}
+	}
+
 	pub(crate) fn subtypes(&self) -> &HashSet<String> {
 		&self.subtypes
 	}

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::problems::{ProblemAnchor, ProjectProblem};
 use super::{ConfigError, SourceEdit};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -41,62 +42,114 @@ impl CultureConfig {
 		self.renames.is_empty() && self.repairs.is_empty()
 	}
 
-	pub fn validate(&self) -> Result<(), ConfigError> {
+	/// Every problem of the culture configuration, each anchored where it
+	/// sits.
+	pub fn problems(&self) -> Vec<ProjectProblem> {
+		let mut problems = Vec::new();
 		let mut sources = BTreeMap::new();
 		let mut mappings = BTreeMap::new();
 		let mut targets = BTreeMap::new();
 		let mut reviewed = BTreeMap::new();
-		for entry in &self.renames {
-			validate_source(&entry.mod_id, &entry.file, &entry.sha256, &mut sources)?;
+		for (index, entry) in self.renames.iter().enumerate() {
+			let anchor = ProblemAnchor::Entry {
+				section: "cultures.renames",
+				index,
+			};
+			read_source(
+				&mut problems,
+				&anchor,
+				&entry.mod_id,
+				&entry.file,
+				&entry.sha256,
+				&mut sources,
+			);
 			for id in [&entry.from, &entry.to] {
 				if id.is_empty()
 					|| !id
 						.bytes()
 						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 				{
-					return Err(invalid(format!("invalid culture identity `{id}`")));
+					problems.push(ProjectProblem::error(
+						anchor.clone(),
+						invalid_message(format!("invalid culture identity `{id}`")),
+					));
 				}
 			}
 			if entry.from == entry.to {
-				return Err(invalid("a culture rename must change its identity"));
+				problems.push(ProjectProblem::error(
+					anchor.clone(),
+					invalid_message("a culture rename must change its identity"),
+				));
 			}
 			if reviewed
 				.insert((&entry.mod_id, &entry.from), &entry.to)
 				.is_some()
 			{
-				return Err(invalid(format!(
-					"duplicate or conflicting rename for {}:{}",
-					entry.mod_id, entry.from
-				)));
+				problems.push(ProjectProblem::error(
+					anchor.clone(),
+					invalid_message(format!(
+						"duplicate or conflicting rename for {}:{}",
+						entry.mod_id, entry.from
+					)),
+				));
 			}
 			if mappings
 				.insert(&entry.from, &entry.to)
 				.is_some_and(|previous| previous != &entry.to)
 			{
-				return Err(invalid(format!(
-					"conflicting targets for culture `{}`",
-					entry.from
-				)));
+				problems.push(ProjectProblem::error(
+					anchor.clone(),
+					invalid_message(format!("conflicting targets for culture `{}`", entry.from)),
+				));
 			}
 			if targets
 				.insert(&entry.to, &entry.from)
 				.is_some_and(|previous| previous != &entry.from)
 			{
-				return Err(invalid(format!("multiple cultures map to `{}`", entry.to)));
+				problems.push(ProjectProblem::error(
+					anchor.clone(),
+					invalid_message(format!("multiple cultures map to `{}`", entry.to)),
+				));
 			}
 		}
 		let mut repaired = BTreeMap::new();
-		for entry in &self.repairs {
-			validate_source(&entry.mod_id, &entry.file, &entry.sha256, &mut sources)?;
+		for (index, entry) in self.repairs.iter().enumerate() {
+			let anchor = ProblemAnchor::Entry {
+				section: "cultures.repairs",
+				index,
+			};
+			read_source(
+				&mut problems,
+				&anchor,
+				&entry.mod_id,
+				&entry.file,
+				&entry.sha256,
+				&mut sources,
+			);
 			if repaired.insert((&entry.mod_id, &entry.file), ()).is_some() {
-				return Err(invalid(format!(
-					"duplicate repair entry for {}:{}",
-					entry.mod_id, entry.file
-				)));
+				problems.push(ProjectProblem::error(
+					anchor.clone(),
+					invalid_message(format!(
+						"duplicate repair entry for {}:{}",
+						entry.mod_id, entry.file
+					)),
+				));
 			}
-			super::transform::validate_edits(&entry.edits).map_err(invalid)?;
+			if let Err(error) = super::transform::validate_edits(&entry.edits) {
+				problems.push(ProjectProblem::error(
+					anchor.clone(),
+					invalid_message(error),
+				));
+			}
 		}
-		Ok(())
+		problems
+	}
+
+	pub fn validate(&self) -> Result<(), ConfigError> {
+		match ProjectProblem::first_error(self.problems()) {
+			Some(problem) => Err(ConfigError::new(problem.message)),
+			None => Ok(()),
+		}
 	}
 
 	/// Content identity for the decisions, independent of TOML entry order.
@@ -126,14 +179,21 @@ impl CultureConfig {
 	}
 }
 
-fn validate_source<'a>(
+/// Read the source a culture decision binds to, and report what is wrong
+/// with it.
+fn read_source<'a>(
+	problems: &mut Vec<ProjectProblem>,
+	anchor: &ProblemAnchor,
 	mod_id: &'a str,
 	file: &'a str,
 	sha256: &'a str,
 	sources: &mut BTreeMap<(&'a str, &'a str), &'a str>,
-) -> Result<(), ConfigError> {
+) {
 	if mod_id.is_empty() || mod_id.trim() != mod_id {
-		return Err(invalid("mod must be a nonempty contributor identity"));
+		problems.push(ProjectProblem::error(
+			anchor.clone(),
+			invalid_message("mod must be a nonempty contributor identity"),
+		));
 	}
 	let filename = file.strip_prefix("common/cultures/");
 	if !filename.is_some_and(|name| {
@@ -144,8 +204,9 @@ fn validate_source<'a>(
 				.any(|ch| ch.is_control() || "/\\:*?\"<>|".contains(ch))
 			&& name.trim() == name
 	}) {
-		return Err(invalid(
-			"file must be a literal common/cultures/<filename>.txt path",
+		problems.push(ProjectProblem::error(
+			anchor.clone(),
+			invalid_message("file must be a literal common/cultures/<filename>.txt path"),
 		));
 	}
 	if sha256.len() != 64
@@ -153,21 +214,25 @@ fn validate_source<'a>(
 			.bytes()
 			.all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 	{
-		return Err(invalid(
-			"sha256 must contain 64 lowercase hexadecimal digits",
+		problems.push(ProjectProblem::error(
+			anchor.clone(),
+			invalid_message("sha256 must contain 64 lowercase hexadecimal digits"),
 		));
 	}
 	if sources
 		.insert((mod_id, file), sha256)
 		.is_some_and(|previous| previous != sha256)
 	{
-		return Err(invalid(format!(
-			"conflicting source SHA256 bindings for {mod_id}:{file}"
-		)));
+		problems.push(ProjectProblem::error(
+			anchor.clone(),
+			invalid_message(format!(
+				"conflicting source SHA256 bindings for {mod_id}:{file}"
+			)),
+		));
 	}
-	Ok(())
 }
 
-fn invalid(message: impl Into<String>) -> ConfigError {
-	ConfigError::new(format!("invalid culture configuration: {}", message.into()))
+/// The message of a culture configuration problem.
+fn invalid_message(message: impl Into<String>) -> String {
+	format!("invalid culture configuration: {}", message.into())
 }

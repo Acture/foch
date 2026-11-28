@@ -4,6 +4,7 @@ pub mod config;
 pub mod data;
 pub mod graph;
 pub mod input;
+pub mod manifest;
 pub mod merge;
 pub mod plugin;
 pub mod simplify;

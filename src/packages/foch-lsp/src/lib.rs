@@ -1,3 +1,5 @@
+mod manifest;
+
 use foch::game::eu4::analysis::{AnalyzeOptions, analyze_visibility};
 use foch::game::eu4::base::builtin::{alias_keywords, contextual_keywords, reserved_keywords};
 use foch::game::eu4::editor::schema::{
@@ -14,7 +16,7 @@ use foch::game::eu4::script::localisation::{
 	localisation_definitions_in_files, walk_localisation_files,
 };
 use foch::game::eu4::script::parser::{
-	AstStatement, AstValue, ScalarValue, ScriptSyntax, parse_clausewitz_statements,
+	AstFile, AstStatement, AstValue, ScalarValue, ScriptSyntax, parse_clausewitz_statements,
 };
 use foch::game::eu4::script::{
 	ParsedScriptFile, build_semantic_index, parse_script_file, resolve_symbol_reference_targets,
@@ -31,7 +33,7 @@ use foch::model::{
 use foch_annotation::builtin::REGISTRY as ANNOTATIONS;
 use foch_annotation::source::RelPath;
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -93,6 +95,9 @@ struct WorkspaceSnapshot {
 	game_diagnostics: Arc<Mutex<HashMap<GamePathBuf, Vec<Diagnostic>>>>,
 	/// What the scan could not index, for the client's log.
 	warnings: Vec<String>,
+	/// The buttons the GUI migration keeps in the GUI, with the mod that
+	/// owns each of them.
+	visibility_candidates: Vec<manifest::VisibilityCandidate>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
@@ -106,6 +111,9 @@ enum TargetRole {
 struct ScanTarget {
 	path: PathBuf,
 	role: TargetRole,
+	/// The contributor identity the playset knows the root by, when the
+	/// scan roots come from a project manifest.
+	mod_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -138,6 +146,8 @@ struct ServerState {
 	show_game_diagnostics: bool,
 	static_candidates: Vec<CompletionCandidate>,
 	workspace: Option<Arc<WorkspaceSnapshot>>,
+	/// The project manifest the client plays with, when it named one.
+	manifest_path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -295,7 +305,7 @@ impl Backend {
 			Ok(path) => path,
 			Err(_) => return,
 		};
-		let (snapshot, targets, show_game_diagnostics, version) = {
+		let (snapshot, targets, show_game_diagnostics, version, manifest_path) = {
 			let state = self.state.read().await;
 			let Some(document) = state
 				.docs
@@ -309,19 +319,25 @@ impl Backend {
 				state.targets.clone(),
 				state.show_game_diagnostics,
 				document.version,
+				state.manifest_path.clone(),
 			)
 		};
 		let schema = self.schema.read().await.clone();
 		let snapshot = snapshot.as_deref();
-		let diagnostics = visible_diagnostics(
-			&path,
-			document_diagnostics(&path, text, snapshot, &targets, schema.as_ref()),
-			&targets,
-			show_game_diagnostics,
-			|relative_path| {
-				game_file_diagnostics(relative_path, snapshot, &targets, schema.as_ref())
-			},
-		);
+		// A manifest is read as a manifest, not as a mod's script.
+		let diagnostics = if is_manifest_document(&path, manifest_path.as_deref()) {
+			manifest::diagnostics(text)
+		} else {
+			visible_diagnostics(
+				&path,
+				document_diagnostics(&path, text, snapshot, &targets, schema.as_ref()),
+				&targets,
+				show_game_diagnostics,
+				|relative_path| {
+					game_file_diagnostics(relative_path, snapshot, &targets, schema.as_ref())
+				},
+			)
+		};
 		if !self
 			.state
 			.read()
@@ -495,7 +511,18 @@ fn document_diagnostics(
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
 	async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
-		let targets = resolve_scan_targets(&params);
+		let targets = match resolve_scan_targets(&params) {
+			Ok(targets) => targets,
+			Err(error) => {
+				self.client
+					.log_message(
+						MessageType::ERROR,
+						format!("foch lsp could not read the workspace: {error}"),
+					)
+					.await;
+				Vec::new()
+			}
+		};
 		let options = match params.initialization_options.clone() {
 			Some(value) => match serde_json::from_value::<InitializationOptions>(value) {
 				Ok(options) => options,
@@ -551,6 +578,7 @@ impl LanguageServer for Backend {
 			let mut state = self.state.write().await;
 			state.targets = targets;
 			state.show_game_diagnostics = options.show_game_diagnostics;
+			state.manifest_path = project_manifest_path();
 		}
 		*self.schema.write().await = Some(schema);
 
@@ -846,6 +874,16 @@ impl LanguageServer for Backend {
 			.and_then(|document| document.text.as_deref())
 		{
 			actions.extend(syntax_fix_code_actions(&state.targets, text, &params));
+			if let Ok(path) = params.text_document.uri.to_file_path()
+				&& is_manifest_document(&path, state.manifest_path.as_deref())
+			{
+				let candidates = state
+					.workspace
+					.as_ref()
+					.map(|snapshot| snapshot.visibility_candidates.clone())
+					.unwrap_or_default();
+				actions.extend(manifest::visibility_actions(text, &params, &candidates));
+			}
 		}
 		if actions.is_empty() {
 			Ok(None)
@@ -1161,8 +1199,10 @@ fn build_workspace_snapshot_with_schema(
 	let mut localisation_definitions = Vec::new();
 	let mut unportable = Vec::<(PathBuf, GamePathError)>::new();
 	let mut warnings = Vec::new();
+	let mut gui_roots = Vec::new();
 	for (ordinal, target) in roots.iter().enumerate() {
 		let mod_id = scan_target_mod_id(ordinal, target);
+		let mut target_files = Vec::new();
 		for file in collect_semantic_script_files(&target.path, &mut warnings) {
 			// A file whose name has no game path cannot be indexed; its
 			// document carries a diagnostic saying why.
@@ -1183,8 +1223,16 @@ fn build_workspace_snapshot_with_schema(
 			if let Err(conflict) = files.insert(&item.mod_id, item.relative_path.clone(), file) {
 				warnings.push(format!("foch lsp: {conflict}"));
 			}
-			parsed.push(item);
+			target_files.push(item);
 		}
+		// The GUI files of this mod, as the migration reads them.
+		gui_roots.push(gui_root_files(
+			&target_files,
+			target,
+			ordinal,
+			&mut warnings,
+		));
+		parsed.extend(target_files);
 		// As for scripts, an entry the walk cannot read or a file without a
 		// game path costs only that entry, never the root's localisation.
 		let mut localisation_files = Vec::new();
@@ -1412,7 +1460,163 @@ fn build_workspace_snapshot_with_schema(
 		game_diagnostics: Arc::new(Mutex::new(game_diagnostics)),
 		warnings,
 		session: Some(session),
+		visibility_candidates: gui_visibility_candidates(&gui_roots),
 	}
+}
+
+/// The GUI files of one mod, as the migration reads them.
+#[derive(Default)]
+struct GuiRootFiles {
+	/// The mod's own interface layout.
+	interface: Vec<AstFile>,
+	/// The mod's custom GUI files, by game path.
+	custom_gui: Vec<(GamePathBuf, AstFile, String)>,
+	/// The mod's scripted effects, by game path.
+	effects: Vec<(GamePathBuf, String)>,
+	/// The mod's scripted triggers, by game path.
+	triggers: Vec<(GamePathBuf, String)>,
+}
+
+/// The GUI files of one mod: the interface layout it places its buttons in,
+/// and the scripts the migration reads.
+fn gui_root_files(
+	files: &[ParsedScriptFile],
+	target: &ScanTarget,
+	ordinal: usize,
+	warnings: &mut Vec<String>,
+) -> GuiRootFiles {
+	let mut root = GuiRootFiles::default();
+	let mod_id = scan_target_mod_id(ordinal, target);
+	for file in files {
+		let path = file.relative_path.as_str();
+		if path.starts_with("common/scripted_effects/") {
+			root.effects
+				.push((file.relative_path.clone(), file.source.clone()));
+		} else if path.starts_with("common/scripted_triggers/") {
+			root.triggers
+				.push((file.relative_path.clone(), file.source.clone()));
+		}
+	}
+	for file in collect_gui_layout_files(&target.path) {
+		let Ok(relative) = GamePathBuf::from_physical(&target.path, &file) else {
+			continue;
+		};
+		let parsed = parse_script_file(&mod_id, &target.path, &relative);
+		root.interface.push(parsed.ast);
+	}
+	for file in collect_custom_gui_files(&target.path) {
+		let Ok(relative) = GamePathBuf::from_physical(&target.path, &file) else {
+			warnings.push(format!(
+				"foch lsp: not indexing the custom GUI file {}",
+				file.display()
+			));
+			continue;
+		};
+		let parsed = parse_script_file(&mod_id, &target.path, &relative);
+		let owner = target.mod_id.clone().unwrap_or_default();
+		root.custom_gui.push((relative, parsed.ast, owner));
+	}
+	root
+}
+
+/// The interface files of a mod root, where its buttons are placed.
+fn collect_gui_layout_files(root: &Path) -> Vec<PathBuf> {
+	let mut files = Vec::new();
+	for directory in ["interface", "common/interface"] {
+		let path = root.join(directory);
+		if !path.is_dir() {
+			continue;
+		}
+		for entry in WalkDir::new(path)
+			.into_iter()
+			.filter_map(|entry| entry.ok())
+		{
+			let path = entry.path();
+			if !entry.file_type().is_file() {
+				continue;
+			}
+			if path
+				.extension()
+				.and_then(|extension| extension.to_str())
+				.is_some_and(|extension| extension.eq_ignore_ascii_case("gui"))
+			{
+				files.push(path.to_path_buf());
+			}
+		}
+	}
+	files.sort();
+	files.dedup();
+	files
+}
+
+/// The custom GUI files of a mod root, where its buttons are defined.
+fn collect_custom_gui_files(root: &Path) -> Vec<PathBuf> {
+	let path = root.join("common/custom_gui");
+	if !path.is_dir() {
+		return Vec::new();
+	}
+	let mut files = WalkDir::new(path)
+		.into_iter()
+		.filter_map(|entry| entry.ok())
+		.filter(|entry| entry.file_type().is_file())
+		.map(|entry| entry.path().to_path_buf())
+		.collect::<Vec<_>>();
+	files.sort();
+	files.dedup();
+	files
+}
+
+/// The buttons the migration keeps in the GUI, with the mod that owns each
+/// of them.
+///
+/// The files that win are the ones the playset loads last, and every mod's
+/// own interface layout is read, as the migration reads them.
+fn gui_visibility_candidates(roots: &[GuiRootFiles]) -> Vec<manifest::VisibilityCandidate> {
+	let mut interface = Vec::new();
+	let mut custom_gui = Vec::new();
+	let mut effects = Vec::new();
+	let mut triggers = Vec::new();
+	for root in roots {
+		interface.extend(root.interface.iter().cloned());
+		custom_gui.extend(root.custom_gui.iter().cloned());
+		effects.extend(root.effects.iter().cloned());
+		triggers.extend(root.triggers.iter().cloned());
+	}
+	let mut workspace = manifest::GuiWorkspace::default();
+	for (_, file, mod_id) in winning_files(custom_gui) {
+		workspace.add_custom_gui(file, &mod_id);
+	}
+	for (path, text) in winning_scripts(effects) {
+		workspace.add_effect(path, text);
+	}
+	for (path, text) in winning_scripts(triggers) {
+		workspace.add_trigger(path, text);
+	}
+	workspace.add_interface(interface);
+	workspace.visibility_candidates()
+}
+
+/// The files that win, by game path: the last mod that has one.
+fn winning_files(
+	files: Vec<(GamePathBuf, AstFile, String)>,
+) -> Vec<(GamePathBuf, AstFile, String)> {
+	let mut winners: BTreeMap<GamePathBuf, (AstFile, String)> = BTreeMap::new();
+	for (path, file, mod_id) in files {
+		winners.insert(path, (file, mod_id));
+	}
+	winners
+		.into_iter()
+		.map(|(path, (file, mod_id))| (path, file, mod_id))
+		.collect()
+}
+
+/// The scripts that win, by game path: the last mod that has one.
+fn winning_scripts(files: Vec<(GamePathBuf, String)>) -> Vec<(GamePathBuf, String)> {
+	let mut winners: BTreeMap<GamePathBuf, String> = BTreeMap::new();
+	for (path, text) in files {
+		winners.insert(path, text);
+	}
+	winners.into_iter().collect()
 }
 
 fn build_semantic_diagnostics(
@@ -2629,14 +2833,41 @@ fn looks_like_localisation_name(value: &str) -> bool {
 		|| value.ends_with("_tooltip")
 }
 
-fn resolve_scan_targets(params: &InitializeParams) -> Vec<ScanTarget> {
+/// Whether the document is a project manifest: the one the client named, or
+/// a file the manifest is named after.
+fn is_manifest_document(path: &Path, manifest_path: Option<&Path>) -> bool {
+	if let Some(manifest) = manifest_path
+		&& (manifest == path || same_file(manifest, path))
+	{
+		return true;
+	}
+	path.file_name().and_then(|name| name.to_str()) == Some("foch.toml")
+}
+
+/// Whether two paths name the same file.
+fn same_file(left: &Path, right: &Path) -> bool {
+	match (left.canonicalize(), right.canonicalize()) {
+		(Ok(left), Ok(right)) => left == right,
+		_ => false,
+	}
+}
+
+/// The project manifest the client plays with, when it named one.
+fn project_manifest_path() -> Option<PathBuf> {
+	std::env::var_os("FOCH_LSP_PROJECT_MANIFEST")
+		.map(PathBuf::from)
+		.filter(|path| path.is_file())
+}
+
+/// The roots the server reads, and why it could not read them.
+fn resolve_scan_targets(params: &InitializeParams) -> std::result::Result<Vec<ScanTarget>, String> {
 	if std::env::var_os("FOCH_LSP_PROJECT_MANIFEST").is_some() {
-		return scan_targets_from_project_manifest_env().unwrap_or_default();
+		return scan_targets_from_project_manifest_env();
 	}
 
 	match scan_targets_from_env() {
-		Ok(targets) if !targets.is_empty() => targets,
-		Ok(_) | Err(_) => scan_targets_from_workspace(params),
+		Ok(targets) if !targets.is_empty() => Ok(targets),
+		Ok(_) | Err(_) => Ok(scan_targets_from_workspace(params)),
 	}
 }
 
@@ -2669,6 +2900,7 @@ fn scan_targets_from_project_manifest_path(
 					InputTargetRole::Game => TargetRole::Game,
 					InputTargetRole::Mod => TargetRole::Mod,
 				},
+				mod_id: target.mod_id,
 			})
 			.collect(),
 	))
@@ -2694,6 +2926,7 @@ fn parse_scan_targets_json(raw: &str) -> std::result::Result<Vec<ScanTarget>, St
 			targets.push(ScanTarget {
 				path,
 				role: item.role,
+				mod_id: None,
 			});
 		}
 	}
@@ -2708,6 +2941,7 @@ fn scan_targets_from_workspace(params: &InitializeParams) -> Vec<ScanTarget> {
 				targets.push(ScanTarget {
 					path,
 					role: TargetRole::Mod,
+					mod_id: None,
 				});
 			}
 		}
@@ -2719,6 +2953,7 @@ fn scan_targets_from_workspace(params: &InitializeParams) -> Vec<ScanTarget> {
 		targets.push(ScanTarget {
 			path,
 			role: TargetRole::Mod,
+			mod_id: None,
 		});
 	}
 
@@ -3086,6 +3321,7 @@ mod tests {
 			&[ScanTarget {
 				path: tmp.path().to_path_buf(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			None,
 		);
@@ -3109,6 +3345,7 @@ mod tests {
 		let targets = [ScanTarget {
 			path: tmp.path().to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 		let snapshot = build_workspace_snapshot(&targets);
 		let scanned = snapshot.diagnostics_by_path.get(&path).unwrap();
@@ -3144,6 +3381,7 @@ mod tests {
 		let targets = [ScanTarget {
 			path: tmp.path().to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 		let schema = load_lsp_schema();
 		let snapshot = build_workspace_snapshot_with_schema(&targets, Some(schema.clone()));
@@ -3420,6 +3658,7 @@ path = "local-mod"
 		let snapshot = build_workspace_snapshot(&[ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}]);
 		let target_path = root.join("events").join("b.txt");
 		let text = fs::read_to_string(&target_path).expect("read event");
@@ -3434,6 +3673,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.to_path_buf(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			&uri,
 			&text,
@@ -3473,6 +3713,7 @@ path = "local-mod"
 		let snapshot = build_workspace_snapshot(&[ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}]);
 		let target_path = root.join("decisions").join("b.txt");
 		let text = fs::read_to_string(&target_path).expect("read decision");
@@ -3484,6 +3725,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.to_path_buf(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			&uri,
 			&text,
@@ -3524,6 +3766,7 @@ path = "local-mod"
 		let snapshot = build_workspace_snapshot(&[ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}]);
 		let target_path = root.join("events").join("b.txt");
 		let text = fs::read_to_string(&target_path).expect("read event");
@@ -3536,6 +3779,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.to_path_buf(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			&uri,
 			&text,
@@ -3600,6 +3844,7 @@ path = "local-mod"
 		let targets = [&effect_root, &trigger_root].map(|root| ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		});
 		let snapshot = build_workspace_snapshot(&targets);
 		let document = effect_root.join("decisions").join("d.txt");
@@ -3662,6 +3907,7 @@ path = "local-mod"
 		let snapshot = build_workspace_snapshot(&[ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}]);
 		let target_path = root.join("decisions").join("b.txt");
 		let text = fs::read_to_string(&target_path).expect("read decision");
@@ -3673,6 +3919,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.to_path_buf(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			&uri,
 			&text,
@@ -3716,6 +3963,7 @@ path = "local-mod"
 		let snapshot = build_workspace_snapshot(&[ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}]);
 		let uri = Url::from_file_path(&effect_path).expect("uri");
 		let symbols = document_symbols(
@@ -3723,6 +3971,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.to_path_buf(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			&uri,
 		)
@@ -3748,6 +3997,7 @@ path = "local-mod"
 		let snapshot = build_workspace_snapshot(&[ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}]);
 		let symbols = workspace_symbols(&snapshot, "my_");
 
@@ -3781,6 +4031,7 @@ path = "local-mod"
 		let target = ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		};
 		let snapshot = build_workspace_snapshot(std::slice::from_ref(&target));
 		assert!(snapshot.session.as_ref().is_some_and(|session| {
@@ -3914,6 +4165,7 @@ path = "local-mod"
 		let targets = [ScanTarget {
 			path: tmp.path().to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 
 		let outside = document_diagnostics(&path, text, None, &[], None);
@@ -4022,6 +4274,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.to_path_buf(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			&params,
 		);
@@ -4082,6 +4335,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.to_path_buf(),
 				role: TargetRole::Game,
+				mod_id: None,
 			}],
 			&params,
 		);
@@ -4121,6 +4375,7 @@ path = "local-mod"
 			&[ScanTarget {
 				path: root.clone(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			}],
 			Some(engine),
 		);
@@ -4165,6 +4420,7 @@ path = "local-mod"
 		let target = ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		};
 		let snapshot = build_workspace_snapshot_with_schema(
 			std::slice::from_ref(&target),
@@ -4219,10 +4475,12 @@ path = "local-mod"
 			ScanTarget {
 				path: game.clone(),
 				role: TargetRole::Game,
+				mod_id: None,
 			},
 			ScanTarget {
 				path: local.clone(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			},
 		];
 		let snapshot = build_workspace_snapshot(&targets);
@@ -4273,10 +4531,12 @@ path = "local-mod"
 			ScanTarget {
 				path: game.clone(),
 				role: TargetRole::Game,
+				mod_id: None,
 			},
 			ScanTarget {
 				path: local.clone(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			},
 		];
 		let snapshot = build_workspace_snapshot_with_schema(&targets, Some(engine.clone()));
@@ -4341,10 +4601,12 @@ path = "local-mod"
 			ScanTarget {
 				path: game,
 				role: TargetRole::Game,
+				mod_id: None,
 			},
 			ScanTarget {
 				path: local.clone(),
 				role: TargetRole::Mod,
+				mod_id: None,
 			},
 		];
 		let snapshot = build_workspace_snapshot_with_schema(&targets, Some(engine));
@@ -4392,10 +4654,12 @@ path = "local-mod"
 			ScanTarget {
 				path: PathBuf::from("/game"),
 				role: TargetRole::Game,
+				mod_id: None,
 			},
 			ScanTarget {
 				path: PathBuf::from("/game/mod"),
 				role: TargetRole::Mod,
+				mod_id: None,
 			},
 		];
 		let problem = vec![Diagnostic {
@@ -4437,14 +4701,17 @@ path = "local-mod"
 			ScanTarget {
 				path: PathBuf::from("/mods/a"),
 				role: TargetRole::Mod,
+				mod_id: None,
 			},
 			ScanTarget {
 				path: PathBuf::from("/mods/a"),
 				role: TargetRole::Game,
+				mod_id: None,
 			},
 			ScanTarget {
 				path: PathBuf::from("/mods/b"),
 				role: TargetRole::Mod,
+				mod_id: None,
 			},
 		]);
 		assert_eq!(
@@ -4484,6 +4751,7 @@ path = "local-mod"
 		let targets = [ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 
 		let snapshot = build_workspace_snapshot(&targets);
@@ -4560,6 +4828,7 @@ path = "local-mod"
 		let targets = [ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 
 		let snapshot = build_workspace_snapshot(&targets);
@@ -4629,6 +4898,7 @@ path = "local-mod"
 		let targets = [ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 
 		fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("lock directory");
@@ -4672,6 +4942,7 @@ path = "local-mod"
 		let targets = [ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 		let schema = load_lsp_schema();
 		let snapshot = build_workspace_snapshot_with_schema(&targets, Some(schema.clone()));
@@ -4704,6 +4975,7 @@ path = "local-mod"
 		let targets = [ScanTarget {
 			path: PathBuf::from("/mods/a"),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}];
 		let document =
 			PathBuf::from("/mods/a/events").join(OsString::from_vec(b"\xff.txt".to_vec()));
@@ -4722,10 +4994,12 @@ path = "local-mod"
 			ScanTarget {
 				path: PathBuf::from("/game"),
 				role: TargetRole::Game,
+				mod_id: None,
 			},
 			ScanTarget {
 				path: PathBuf::from("/game/mod"),
 				role: TargetRole::Mod,
+				mod_id: None,
 			},
 		];
 		let (target, path) =
@@ -4739,6 +5013,7 @@ path = "local-mod"
 		let target = ScanTarget {
 			path: PathBuf::from("/mods/a"),
 			role: TargetRole::Mod,
+			mod_id: None,
 		};
 		assert_eq!(super::scan_target_mod_id(3, &target), "__lsp_mod__/mods/a");
 	}
@@ -4752,10 +5027,12 @@ path = "local-mod"
 		let literal = ScanTarget {
 			path: PathBuf::from("/mods/a\\b"),
 			role: TargetRole::Mod,
+			mod_id: None,
 		};
 		let nested = ScanTarget {
 			path: PathBuf::from("/mods/a/b"),
 			role: TargetRole::Mod,
+			mod_id: None,
 		};
 		let targets = dedup_scan_targets(vec![literal.clone(), nested.clone()]);
 		assert_eq!(
@@ -4782,11 +5059,13 @@ path = "local-mod"
 		let target = ScanTarget {
 			path: PathBuf::from(OsString::from_vec(b"/mods/\xff".to_vec())),
 			role: TargetRole::Mod,
+			mod_id: None,
 		};
 		assert_eq!(super::scan_target_mod_id(3, &target), "__lsp_mod__#3");
 		assert_eq!(super::scan_target_mod_id(4, &target), "__lsp_mod__#4");
 		let game = ScanTarget {
 			role: TargetRole::Game,
+			mod_id: None,
 			..target
 		};
 		assert_eq!(super::scan_target_mod_id(3, &game), "__lsp_game__#3");
@@ -4860,6 +5139,7 @@ path = "local-mod"
 		ScanTarget {
 			path: root.to_path_buf(),
 			role: TargetRole::Mod,
+			mod_id: None,
 		}
 	}
 
@@ -5076,6 +5356,7 @@ path = "local-mod"
 			ScanTarget {
 				path: game.clone(),
 				role: TargetRole::Game,
+				mod_id: None,
 			},
 			mod_root(&module),
 		];
