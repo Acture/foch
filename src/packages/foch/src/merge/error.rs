@@ -41,6 +41,9 @@ impl From<&Path> for MergeErrorSubject {
 pub enum MergeError {
 	/// The caller cancelled an in-progress merge analysis.
 	Cancelled,
+	/// The merge cannot proceed within the configured resource limits. The
+	/// message names the unit, the budget, and what the caller can do next.
+	ResourceInsufficient { message: String },
 	/// Commit would replace an existing non-empty output without authorization.
 	ReplacementAuthorizationRequired { path: PathBuf },
 	/// The output changed after the caller confirmed the exact replacement token.
@@ -69,6 +72,9 @@ impl fmt::Display for MergeError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Cancelled => write!(f, "merge analysis cancelled"),
+			Self::ResourceInsufficient { message } => {
+				write!(f, "resource insufficient: {message}")
+			}
 			Self::ReplacementAuthorizationRequired { path } => write!(
 				f,
 				"commit requires explicit authorization to replace non-empty output {}",

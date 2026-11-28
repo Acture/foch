@@ -7,6 +7,7 @@ use crate::game::eu4::script::parse_script_file;
 use crate::game::eu4::script::parser::{AstStatement, AstValue};
 use crate::input::request::InputRequest;
 use crate::input::resolve_input;
+use crate::merge::CancellationToken;
 use crate::model::{GamePathBuf, SymbolKind};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -17,7 +18,12 @@ pub fn run_simplify_with_options(
 	request: InputRequest,
 	options: SimplifyOptions,
 ) -> Result<SimplifySummary, Box<dyn std::error::Error>> {
-	let input = resolve_input(&request, options.include_game_base).map_err(|err| err.message)?;
+	let input = resolve_input(
+		&request,
+		options.include_game_base,
+		&CancellationToken::new(),
+	)
+	.map_err(|err| err.message)?;
 	let runtime = build_runtime_state_from_input(&input)?;
 	let target = input
 		.mods

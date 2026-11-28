@@ -6,7 +6,7 @@
 //! `FOCH_DATA_DIR` are isolated from the parallel merge e2e suite.
 
 use foch::input::{Config, InputRequest};
-use foch::merge::{MergeAnalysisOptions, run_merge_with_options};
+use foch::merge::{MergeAnalysisOptions, OversizedUnitPolicy, run_merge_with_options};
 use foch::model::MergeReportStatus;
 use std::collections::HashMap;
 use std::fs;
@@ -80,6 +80,8 @@ fn fatal_merge_surfaces_resolve_error_reason() {
 		provenance: false,
 		merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 		retained_paths: None,
+		memory_budget: None,
+		oversized_unit_policy: OversizedUnitPolicy::default(),
 	};
 
 	let report = run_merge_with_options(request, options)

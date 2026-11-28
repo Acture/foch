@@ -11,7 +11,7 @@ use foch::merge::timing::{
 use foch::merge::{
 	AnalyzedMerge, CancellationToken, CommitAuthorization, ConflictHandler, InteractiveCliHandler,
 	MERGE_REVIEW_SCHEMA, MergeAnalysisOptions, MergeAnalysisStatus, MergeDisposition,
-	MergeUnitKind, NoopProgressObserver, analyze_merge,
+	MergeUnitKind, NoopProgressObserver, OversizedUnitPolicy, analyze_merge,
 };
 use foch::model::{MERGE_REPORT_ARTIFACT_PATH, MergeReport, ProductInputManifest};
 use foch::playset::Playset;
@@ -145,6 +145,8 @@ pub fn prepare_merge(
 				.jobs
 				.unwrap_or_else(foch::merge::default_merge_workers),
 			retained_paths: None,
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 	})
 }

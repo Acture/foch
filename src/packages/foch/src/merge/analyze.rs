@@ -41,6 +41,20 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::kernel_adapter::MergeBackendId;
 
+/// How the merge handles a unit whose estimated working set exceeds the
+/// memory budget.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum OversizedUnitPolicy {
+	/// Run one oversized unit at a time, with no other unit in parallel.
+	/// An oversized unit still ties up memory beyond the budget while it
+	/// runs, so the budget is a soft estimate, not a hard limit.
+	#[default]
+	Allow,
+	/// Block the unit and return a resource-insufficient error naming the
+	/// unit, its estimate, the budget, and what the caller can try next.
+	Block,
+}
+
 pub struct MergeAnalysisOptions {
 	pub out_dir: PathBuf,
 	pub include_game_base: bool,
@@ -76,6 +90,12 @@ pub struct MergeAnalysisOptions {
 	/// holding text parses it with [`GamePathBuf::parse`], which names the
 	/// text it rejects.
 	pub retained_paths: Option<BTreeSet<GamePathBuf>>,
+	/// Estimated memory, in bytes, that units being analyzed may use at once.
+	/// `None` derives it from this machine when materialization starts.
+	pub memory_budget: Option<u64>,
+	/// What to do when a unit's estimated working set exceeds the memory
+	/// budget.
+	pub oversized_unit_policy: OversizedUnitPolicy,
 }
 
 /// Worker count for callers that do not choose one: the detected available
@@ -415,7 +435,8 @@ fn analyze_merge_with_backend_and_observer(
 		None,
 	);
 	let resolve_started = Instant::now();
-	let mut input_result = inventory_result.and_then(resolve_input_from_inventory);
+	let mut input_result =
+		inventory_result.and_then(|inv| resolve_input_from_inventory(inv, cancellation));
 	match input_result.as_ref() {
 		Ok(input) => {
 			let cache_hits = input
@@ -605,7 +626,8 @@ fn complete_merge_analysis(
 			retained_paths: effective_retained_paths,
 			cancellation: cancellation.clone(),
 			workers: options.merge_workers,
-			memory_budget: None,
+			memory_budget: options.memory_budget,
+			oversized_unit_policy: options.oversized_unit_policy,
 		},
 		input_result,
 		plan.clone(),
@@ -1525,6 +1547,8 @@ mod tests {
 				provenance: false,
 				merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 		)
 		.expect("analyze merge");
@@ -1604,6 +1628,8 @@ mod tests {
 				provenance: false,
 				merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 		)
 		.expect("analyze merge");
@@ -1643,6 +1669,8 @@ mod tests {
 				provenance: false,
 				merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 			&NoopProgressObserver,
 			&cancellation,
@@ -1681,6 +1709,8 @@ mod tests {
 				provenance: false,
 				merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 			&observer,
 			&cancellation,
@@ -1716,6 +1746,8 @@ mod tests {
 				provenance: false,
 				merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 			&observer,
 			&CancellationToken::new(),
@@ -2132,6 +2164,8 @@ mod tests {
 				provenance: false,
 				merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 		)
 		.expect("run full merge with revalidation");

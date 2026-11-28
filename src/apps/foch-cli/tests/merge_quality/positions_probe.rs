@@ -111,6 +111,8 @@ fn workshop_positions_cache_probe() {
 			retained_paths: Some(BTreeSet::from([
 				GamePathBuf::parse("map/positions.txt").unwrap()
 			])),
+			memory_budget: None,
+			oversized_unit_policy: foch::merge::OversizedUnitPolicy::default(),
 		},
 		&NoopProgressObserver,
 		&CancellationToken::default(),

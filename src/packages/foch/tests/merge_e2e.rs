@@ -7,7 +7,7 @@ use foch::input::{Config, InputRequest};
 use foch::merge::{
 	AnalyzedMerge, CancellationToken, CommitAuthorization, ConflictDecision, ConflictHandler,
 	ConflictView, MergeAnalysisOptions, MergeBackendId, MergeDisposition, NoopProgressObserver,
-	analyze_merge, run_merge_for_evaluation, run_merge_with_options,
+	OversizedUnitPolicy, analyze_merge, run_merge_for_evaluation, run_merge_with_options,
 };
 use foch::model::{
 	ConflictKind, GamePath, GamePathBuf, MergeReportStatus, MergeTraceDecision, MergeTraceEntry,
@@ -158,6 +158,8 @@ fn run_merge_for_fixture_inner(
 			provenance,
 			merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 			retained_paths: None,
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 	)
 	.unwrap_or_else(|err| panic!("merge fixture {name} failed: {err}"));
@@ -224,6 +226,8 @@ fn analyze_merge_for_playset(
 			provenance: false,
 			merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 			retained_paths: None,
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 		&NoopProgressObserver,
 		&CancellationToken::new(),
@@ -580,6 +584,8 @@ workshop_identity = { app_id = 236850, workshop_id = "200001", manifest_id = "30
 		provenance: false,
 		merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 		retained_paths: None,
+		memory_budget: None,
+		oversized_unit_policy: OversizedUnitPolicy::default(),
 	};
 	let output_paths = [
 		"common/defines.lua",
@@ -1946,6 +1952,8 @@ religion = sentinel
 				provenance: false,
 				merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 			&NoopProgressObserver,
 			&CancellationToken::new(),
@@ -2112,6 +2120,8 @@ use_file = {}
 			provenance: false,
 			merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 			retained_paths: None,
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 		&NoopProgressObserver,
 		&CancellationToken::new(),
@@ -2209,6 +2219,8 @@ fn eu4_semantic_interactive_use_file_is_frozen_by_analysis() {
 			provenance: false,
 			merge_workers: std::num::NonZeroUsize::new(2).unwrap(),
 			retained_paths: None,
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 		&NoopProgressObserver,
 		&CancellationToken::new(),
@@ -2435,6 +2447,8 @@ fn structured_merge_allows_an_explicit_empty_base() {
 			retained_paths: Some(
 				[GamePathBuf::parse("events/test_events.txt").expect("valid game path")].into(),
 			),
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 		MergeBackendId::GumtreePcsNway,
 	)
@@ -2489,6 +2503,8 @@ fn structured_merge_rejects_a_copy_through_unit_without_claiming_kernel_success(
 			retained_paths: Some(
 				[GamePathBuf::parse("events/foo.txt").expect("valid game path")].into(),
 			),
+			memory_budget: None,
+			oversized_unit_policy: OversizedUnitPolicy::default(),
 		},
 		MergeBackendId::GumtreePcsNway,
 	)

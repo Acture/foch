@@ -12,7 +12,7 @@ use foch::input::{
 };
 use foch::merge::{
 	AnalyzedMerge, CancellationToken, MergeAnalysisOptions, MergeAnalysisStatus, MergeError,
-	ProgressObserver, analyze_merge,
+	OversizedUnitPolicy, ProgressObserver, analyze_merge,
 };
 use foch::project::{ResolutionEntry, ResolutionMap, render_resolutions_toml};
 use std::path::{Path, PathBuf};
@@ -170,6 +170,8 @@ impl AnalysisRunner for FochAnalysisRunner {
 				provenance: false,
 				merge_workers: foch::merge::default_merge_workers(),
 				retained_paths: None,
+				memory_budget: None,
+				oversized_unit_policy: OversizedUnitPolicy::default(),
 			},
 			progress,
 			cancellation,
@@ -949,6 +951,8 @@ mod tests {
 					provenance: false,
 					merge_workers: foch::merge::default_merge_workers(),
 					retained_paths: None,
+					memory_budget: None,
+					oversized_unit_policy: OversizedUnitPolicy::default(),
 				},
 				progress,
 				cancellation,
@@ -1092,6 +1096,8 @@ mod tests {
 					provenance: false,
 					merge_workers: foch::merge::default_merge_workers(),
 					retained_paths: None,
+					memory_budget: None,
+					oversized_unit_policy: OversizedUnitPolicy::default(),
 				},
 				progress,
 				cancellation,
