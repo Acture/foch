@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -79,7 +80,7 @@ pub(crate) fn parse_localisation_bytes(
 	let mut header_issue_emitted = false;
 	let mut seen_keys = HashMap::<String, usize>::new();
 
-	for (line_no, line) in line_slices(&normalized) {
+	for (line_no, _line_offset, line) in line_slices(&normalized) {
 		let mut line = line;
 		if line_no == 1 {
 			line = trim_prefix(line, &[0xEF, 0xBB, 0xBF]);
@@ -172,6 +173,18 @@ pub(crate) fn parse_localisation_bytes(
 
 /// The directories localisation is read from, named exactly.
 const LOCALISATION_DIRECTORIES: [&[&str]; 2] = [&["localisation"], &["common", "localisation"]];
+
+/// Whether the game reads `relative` as localisation: a `.yml`/`.yaml` file
+/// inside one of the localisation directories. The game reads no other file
+/// as localisation, so a file elsewhere keeps whatever reading it has.
+pub fn is_localisation_path(relative: &GamePath) -> bool {
+	relative
+		.extension()
+		.is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "yml" | "yaml"))
+		&& LOCALISATION_DIRECTORIES
+			.iter()
+			.any(|directory| relative.is_inside(directory, str::eq))
+}
 
 /// Localisation definitions of the mod at `root`: every `.yml`/`.yaml` file
 /// inside `localisation/` or `common/localisation/`. Only those directories
@@ -295,7 +308,10 @@ fn decode_utf16_with_bom(raw: &[u8], little_endian: bool) -> Result<Vec<u8>, Str
 		.map_err(|_| "invalid utf-16 localisation file".to_string())
 }
 
-fn line_slices(bytes: &[u8]) -> Vec<(usize, &[u8])> {
+/// The file's lines, with each line's number and the byte offset its first
+/// byte is at, so a caller can name a byte range in the file and not only in
+/// the line.
+fn line_slices(bytes: &[u8]) -> Vec<(usize, usize, &[u8])> {
 	let mut lines = Vec::new();
 	let mut start = 0usize;
 	let mut line_no = 1usize;
@@ -305,7 +321,7 @@ fn line_slices(bytes: &[u8]) -> Vec<(usize, &[u8])> {
 			if line.ends_with(b"\r") {
 				line = &line[..line.len() - 1];
 			}
-			lines.push((line_no, line));
+			lines.push((line_no, start, line));
 			line_no += 1;
 			start = idx + 1;
 		}
@@ -316,7 +332,7 @@ fn line_slices(bytes: &[u8]) -> Vec<(usize, &[u8])> {
 			line = &line[..line.len() - 1];
 		}
 		if !line.is_empty() || bytes.is_empty() {
-			lines.push((line_no, line));
+			lines.push((line_no, start, line));
 		}
 	}
 	lines
@@ -371,7 +387,7 @@ pub(crate) fn parse_localisation_values(raw: &[u8]) -> Vec<(String, String, Stri
 	};
 	let mut values = Vec::new();
 	let mut language: Option<String> = None;
-	for (line_no, line) in line_slices(&normalized) {
+	for (line_no, _line_offset, line) in line_slices(&normalized) {
 		let mut line = line;
 		if line_no == 1 {
 			line = trim_prefix(line, &[0xEF, 0xBB, 0xBF]);
@@ -445,6 +461,171 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 	haystack
 		.windows(needle.len())
 		.position(|window| window == needle)
+}
+
+/// A localisation entry as the file writes it, with the byte ranges the
+/// pre-launch diagnostics point at.
+#[derive(Clone, Debug)]
+pub(crate) struct LocalisationEntryScan {
+	/// The key the reader reads: the text before the entry's first separator.
+	pub key: String,
+	/// The byte range of the entry's key field: from the key's first byte to
+	/// the byte before the value's opening quote.
+	pub key_field: Range<usize>,
+	/// The byte range of the value between its quotes.
+	pub value: Range<usize>,
+	/// The byte offset of a second separator in the key field, when the entry
+	/// writes one.
+	pub extra_separator: Option<usize>,
+	/// The byte ranges of the escapes in the value that the localisation
+	/// format does not define.
+	pub undefined_escapes: Vec<Range<usize>>,
+}
+
+/// A language header as the file writes it.
+#[derive(Clone, Debug)]
+pub(crate) struct LocalisationHeaderScan {
+	/// The byte range of the header's text.
+	pub range: Range<usize>,
+	/// The byte offset of a second separator in the header, when the header
+	/// writes one.
+	pub extra_separator: Option<usize>,
+}
+
+/// Every entry and header of a localisation file, with the byte ranges the
+/// pre-launch diagnostics point at.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LocalisationScan {
+	pub headers: Vec<LocalisationHeaderScan>,
+	pub entries: Vec<LocalisationEntryScan>,
+}
+
+/// Scans a localisation file the way the reader reads it, and names the
+/// places where the file writes something the localisation format does not
+/// define: a separator written twice, and an escape the format does not
+/// define.
+///
+/// The scan reads the file's own bytes, so its byte ranges are the file's
+/// byte ranges. A UTF-16 file has no byte ranges to share with the reader,
+/// and its encoding is reported on its own.
+pub(crate) fn scan_localisation_bytes(raw: &[u8]) -> LocalisationScan {
+	let mut scan = LocalisationScan::default();
+	let Ok(normalized) = normalize_localisation_source(raw) else {
+		return scan;
+	};
+	for (line_no, line_offset, line) in line_slices(&normalized) {
+		let mut line = line;
+		let mut line_offset = line_offset;
+		if line_no == 1
+			&& let Some(rest) = line.strip_prefix(&[0xEF, 0xBB, 0xBF])
+		{
+			line = rest;
+			line_offset += 3;
+		}
+		let trimmed_offset = line.len() - trim_ascii_start(line).len();
+		let trimmed = trim_ascii_start(line);
+		if trimmed.is_empty() || trimmed.first() == Some(&b'#') {
+			continue;
+		}
+		let trimmed_start = line_offset + trimmed_offset;
+
+		if parse_localisation_header_bytes(trimmed).is_some() {
+			scan.headers.push(LocalisationHeaderScan {
+				range: trimmed_start..trimmed_start + trimmed.len(),
+				extra_separator: None,
+			});
+			continue;
+		}
+
+		// A header that writes its separator twice is not a header the reader
+		// recognizes: the language it names is read as a key, and the file's
+		// entries are read as having no language at all.
+		if let Some(offset) = doubled_header_separator(trimmed) {
+			scan.headers.push(LocalisationHeaderScan {
+				range: trimmed_start..trimmed_start + trimmed.len(),
+				extra_separator: Some(trimmed_start + offset),
+			});
+			continue;
+		}
+
+		let Some(colon) = trimmed.iter().position(|byte| *byte == b':') else {
+			continue;
+		};
+		let key_bytes = &trimmed[..colon];
+		let key = String::from_utf8_lossy(key_bytes).into_owned();
+		let after_separator = &trimmed[colon + 1..];
+		let quote = after_separator.iter().position(|byte| *byte == b'"');
+		let key_field_len = quote.unwrap_or(after_separator.len());
+		let key_field = &after_separator[..key_field_len];
+		let extra_separator = key_field
+			.iter()
+			.position(|byte| *byte == b':')
+			.map(|index| trimmed_start + colon + 1 + index);
+		let value_start = trimmed_start + colon + 1 + key_field_len;
+		let (value, value_len) = match quote {
+			Some(open) => {
+				let rest = &after_separator[open + 1..];
+				let close = rest.iter().rposition(|byte| *byte == b'"');
+				let len = close.unwrap_or(rest.len());
+				(&rest[..len], len)
+			}
+			None => (&after_separator[key_field_len..], 0),
+		};
+		let undefined_escapes = undefined_escapes(value)
+			.into_iter()
+			.map(|range| (value_start + 1 + range.start)..(value_start + 1 + range.end))
+			.collect();
+		scan.entries.push(LocalisationEntryScan {
+			key,
+			key_field: trimmed_start..value_start,
+			value: value_start + 1..value_start + 1 + value_len,
+			extra_separator,
+			undefined_escapes,
+		});
+	}
+	scan
+}
+
+/// The offset of a second separator in a language header that writes it
+/// twice, such as `l_english::`.
+fn doubled_header_separator(trimmed: &[u8]) -> Option<usize> {
+	let rest = trimmed.strip_prefix(b"l_")?;
+	let colon = rest.iter().position(|byte| *byte == b':')?;
+	let language = &rest[..colon];
+	if language.is_empty()
+		|| !language
+			.iter()
+			.all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+	{
+		return None;
+	}
+	(rest.get(colon + 1) == Some(&b':')).then_some(colon + 3)
+}
+
+/// The escapes in a localisation value that the format does not define: a
+/// backslash before anything but a quote or another backslash, and a
+/// backslash at the value's end, which escapes the value's own terminator.
+fn undefined_escapes(value: &[u8]) -> Vec<Range<usize>> {
+	let mut escapes = Vec::new();
+	let mut index = 0usize;
+	while index < value.len() {
+		if value[index] != b'\\' {
+			index += 1;
+			continue;
+		}
+		match value.get(index + 1) {
+			Some(b'"') | Some(b'\\') => index += 2,
+			Some(_) => {
+				escapes.push(index..index + 2);
+				index += 2;
+			}
+			None => {
+				escapes.push(index..index + 1);
+				index += 1;
+			}
+		}
+	}
+	escapes
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@ pub fn handle_check(check_args: &CheckArgs, config: Config) -> HandlerResult {
 		analysis_mode: to_analysis_mode(check_args.analysis_mode),
 		channel_mode: to_channel_mode(check_args.channel),
 		include_game_base: !check_args.no_game_base,
+		prelaunch_diagnostics: true,
 	};
 
 	let result = run_checks_with_options(request, run_options.clone());

@@ -72,6 +72,16 @@ fn write_script_file(mod_root: &Path, relative: &str, content: &str) {
 	fs::write(script_path, content).expect("write script file");
 }
 
+/// A file written as the bytes it holds, for a file whose encoding is part
+/// of what the test is about.
+fn write_script_file_bytes(mod_root: &Path, relative: &str, content: &[u8]) {
+	let script_path = mod_root.join(relative);
+	if let Some(parent) = script_path.parent() {
+		fs::create_dir_all(parent).expect("create script parent");
+	}
+	fs::write(script_path, content).expect("write script file");
+}
+
 fn write_ugc_metadata(paradox_game_dir: &Path, steam_id: &str, target_path: &Path) {
 	let mod_dir = paradox_game_dir.join("mod");
 	fs::create_dir_all(&mod_dir).expect("create mod metadata dir");
@@ -1301,5 +1311,117 @@ fn check_rejects_a_directory_without_descriptor_mod() {
 			.any(|error| error.contains("descriptor.mod")),
 		"{:?}",
 		result.fatal_errors
+	);
+}
+
+/// The pre-launch diagnostics read the mod's own files and say what they
+/// hold: the encoding of a script file, the encoding of a localisation file,
+/// and where a decision stands in its container. Every finding names the mod
+/// and the file's path in it, and the source files are left as they are.
+#[test]
+fn prelaunch_diagnostics_name_the_mod_the_file_and_the_line() {
+	let temp = TempDir::new().expect("temp dir");
+	let playlist_path = temp.path().join("playlist.json");
+
+	write_dlc_load(&playlist_path, &[("7201", "A")]);
+
+	let mod_a = temp.path().join("7201");
+	write_descriptor(&mod_a, "mod-a", &[]);
+	let script_path = mod_a.join("common/scripted_effects/effects.txt");
+	write_script_file_bytes(
+		&mod_a,
+		"common/scripted_effects/effects.txt",
+		b"\xEF\xBB\xBFreset_governance_difficulty = {\n\talways = yes\n}\n",
+	);
+	let localisation_path = mod_a.join("localisation/english/gov_l_english.yml");
+	write_script_file_bytes(
+		&mod_a,
+		"localisation/english/gov_l_english.yml",
+		b"l_english:\n gov_reset:0 \"Reset\"\n",
+	);
+	let decision_path = mod_a.join("decisions/player.txt");
+	write_script_file_bytes(
+		&mod_a,
+		"decisions/player.txt",
+		b"country_decisions = {\n\tmy_decision = {\n\t\teffect = { add_prestige = 1 }\n\t}\n}\nSimplifiedFundingModifiers = {\n\teffect = { add_prestige = 1 }\n}\n",
+	);
+	// A translation mod writes its CJK text as escape bytes for its font
+	// patch. The game reads them as windows-1252, and Foch keeps them.
+	let translated_path = mod_a.join("common/scripted_effects/translated.txt");
+	write_script_file_bytes(
+		&mod_a,
+		"common/scripted_effects/translated.txt",
+		b"translated_effect = { effect = \"\xB7\xC1\xD2\" }\n",
+	);
+
+	let result = run_checks_no_base(request_for(&playlist_path));
+
+	let bom = finding(&result, "prelaunch-script-utf8-bom");
+	assert_eq!(bom.mod_id.as_deref(), Some("7201"), "{bom:?}");
+	assert_eq!(
+		bom.path
+			.as_ref()
+			.map(|path| path.as_relative_path().as_str()),
+		Some("common/scripted_effects/effects.txt"),
+		"{bom:?}"
+	);
+	assert_eq!(bom.line, Some(1), "{bom:?}");
+
+	let missing_bom = finding(&result, "prelaunch-localisation-missing-bom");
+	assert_eq!(
+		missing_bom
+			.path
+			.as_ref()
+			.map(|path| path.as_relative_path().as_str()),
+		Some("localisation/english/gov_l_english.yml"),
+		"{missing_bom:?}"
+	);
+	assert_eq!(missing_bom.line, Some(1), "{missing_bom:?}");
+
+	let outside = finding(&result, "prelaunch-decision-outside-container");
+	assert_eq!(
+		outside
+			.path
+			.as_ref()
+			.map(|path| path.as_relative_path().as_str()),
+		Some("decisions/player.txt"),
+		"{outside:?}"
+	);
+	assert_eq!(outside.line, Some(6), "{outside:?}");
+
+	// The diagnostics read: the mod's files are the author's, and the
+	// check does not change them.
+	assert_eq!(
+		fs::read(&script_path).expect("read script"),
+		b"\xEF\xBB\xBFreset_governance_difficulty = {\n\talways = yes\n}\n"
+	);
+	assert_eq!(
+		fs::read(&localisation_path).expect("read localisation"),
+		b"l_english:\n gov_reset:0 \"Reset\"\n"
+	);
+	assert_eq!(
+		fs::read(&decision_path).expect("read decision"),
+		b"country_decisions = {\n\tmy_decision = {\n\t\teffect = { add_prestige = 1 }\n\t}\n}\nSimplifiedFundingModifiers = {\n\teffect = { add_prestige = 1 }\n}\n"
+	);
+	assert_eq!(
+		fs::read(&translated_path).expect("read translated script"),
+		b"translated_effect = { effect = \"\xB7\xC1\xD2\" }\n"
+	);
+
+	// The font patch's escape bytes are windows-1252 to the game, so they
+	// are not a finding: the check says how many files it leaves open
+	// instead.
+	assert_eq!(result.analysis_meta.windows_1252_files, 1);
+	assert!(
+		!result
+			.findings
+			.iter()
+			.any(|finding| finding.rule_id.starts_with("prelaunch-script")
+				&& finding.path.as_ref().is_some_and(|path| path
+					.as_relative_path()
+					.as_str()
+					.ends_with("translated.txt"))),
+		"{:?}",
+		result.findings
 	);
 }

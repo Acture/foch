@@ -12,6 +12,7 @@ use crate::game::eu4::analysis::rules::{
 use crate::game::eu4::analysis::{AnalyzeOptions, analyze_visibility_with_vanilla_index};
 use crate::game::eu4::base::vanilla_index::{VanillaSymbolIndex, VanillaSymbolSource};
 use crate::game::eu4::content::eu4;
+use crate::game::eu4::prelaunch::PrelaunchFile;
 use crate::game::eu4::script::{link_schema_declared_calls, refine_named_scope_switches};
 use crate::input::request::{CheckOptions, InputRequest};
 use crate::input::{
@@ -251,6 +252,11 @@ pub fn run_checks_with_options(request: InputRequest, options: CheckOptions) -> 
 	} else {
 		Vec::new()
 	};
+	let prelaunch_targets = if options.prelaunch_diagnostics {
+		collect_prelaunch_targets(&resolved)
+	} else {
+		Vec::new()
+	};
 	let ctx = CheckContext {
 		playlist_path: resolved.playlist_path.clone(),
 		playlist: resolved.playlist,
@@ -274,6 +280,24 @@ pub fn run_checks_with_options(request: InputRequest, options: CheckOptions) -> 
 		},
 		|_| String::new(),
 	);
+
+	let mut prelaunch_report = if options.prelaunch_diagnostics {
+		run_progress_stage(
+			"pre-launch diagnostics",
+			|| crate::game::eu4::prelaunch::diagnose_files(&prelaunch_targets),
+			|report| {
+				format!(
+					"findings={} windows_1252_files={}",
+					report.findings.len(),
+					report.windows_1252_files
+				)
+			},
+		)
+	} else {
+		Default::default()
+	};
+	let prelaunch_findings = std::mem::take(&mut prelaunch_report.findings);
+	result.findings.extend(prelaunch_findings);
 
 	if options.analysis_mode == AnalysisMode::Semantic {
 		// Names already covered by the runtime overlap module (`mergeable-overlap`
@@ -398,6 +422,7 @@ pub fn run_checks_with_options(request: InputRequest, options: CheckOptions) -> 
 		symbol_definitions: ctx.semantic_index.definitions.len(),
 		symbol_references: ctx.semantic_index.references.len(),
 		alias_usages: ctx.semantic_index.alias_usages.len(),
+		windows_1252_files: prelaunch_report.windows_1252_files,
 	};
 	result.parse_issue_report = run_progress_stage(
 		"parse issue report",
@@ -494,6 +519,32 @@ fn build_parse_issue_report(index: &SemanticIndex) -> Vec<ParseIssueReportItem> 
 
 /// Target content families for cross-file key conflict detection.
 const NAMESPACE_CHECK_FAMILIES: &[&str] = &["common/scripted_effects", "common/scripted_triggers"];
+
+/// The files the pre-launch diagnostics read: every mod's own file the game
+/// reads as text.
+///
+/// The base game's files are the game's, not the mod author's, and the
+/// playset's own files are not the game's either, so neither is read here.
+/// A mod's file is read where it stands: the diagnostics never write.
+fn collect_prelaunch_targets(resolved: &ResolvedInput) -> Vec<PrelaunchFile> {
+	let mut targets = Vec::new();
+	for (relative, contributors) in &resolved.file_inventory {
+		for contributor in contributors {
+			if contributor.is_base_game {
+				continue;
+			}
+			if crate::game::eu4::prelaunch::scope_for(relative.as_game_path()).is_none() {
+				continue;
+			}
+			targets.push(PrelaunchFile {
+				mod_id: contributor.mod_id.clone(),
+				relative_path: relative.clone(),
+				absolute_path: contributor.absolute_path(),
+			});
+		}
+	}
+	targets
+}
 
 /// Detect cross-file key conflicts in high-value content families.
 ///

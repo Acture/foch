@@ -103,6 +103,12 @@ pub struct CheckOptions {
 	pub analysis_mode: AnalysisMode,
 	pub channel_mode: ChannelMode,
 	pub include_game_base: bool,
+	/// Whether the check reports what the input's files say about
+	/// themselves: their encoding, their localisation entries and their
+	/// decision containers. The merge's own validation pass reads a
+	/// generated output rather than the author's files, so it does not run
+	/// them.
+	pub prelaunch_diagnostics: bool,
 }
 
 impl Default for CheckOptions {
@@ -111,6 +117,7 @@ impl Default for CheckOptions {
 			analysis_mode: AnalysisMode::default(),
 			channel_mode: ChannelMode::default(),
 			include_game_base: true,
+			prelaunch_diagnostics: true,
 		}
 	}
 }
