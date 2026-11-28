@@ -410,7 +410,15 @@ impl SetupController {
 		if progress.stage == "parse_documents"
 			&& let (Some(completed), Some(total)) = (progress.completed, progress.total)
 		{
-			book.document_completed = Some(completed);
+			// Rayon workers finish in any order, so a late report can carry a
+			// smaller count than one already recorded. The count only moves
+			// forward; the total is fixed for the stage.
+			let forward = book
+				.document_completed
+				.is_none_or(|recorded| completed >= recorded);
+			if forward {
+				book.document_completed = Some(completed);
+			}
 			book.document_total = Some(total);
 		}
 		record_stage(
