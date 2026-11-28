@@ -3,13 +3,14 @@ pub mod rules;
 
 use super::base::VanillaSymbolIndex;
 use super::content::eu4;
-use super::cwt::{is_schema_effect, is_schema_trigger};
+use super::cwt::{is_schema_effect, is_schema_trigger, rule_engine};
 use super::scope::{should_flag_duplicates, should_flag_unresolved};
 use super::script::{
 	EFFECT_KEY_DEFINITION, LOCALISATION_REFERENCE, SymbolTable, TRIGGER_KEY_DEFINITION,
 	build_inferred_callable_scope_map, collect_inferred_callable_masks,
 	effective_alias_scope_mask_with_overrides, effective_scope_mask_with_overrides,
 };
+use crate::game::schema::query::{CompiledAliasCategory, CompiledRuleValue};
 use crate::model::{
 	AnalysisMode, Finding, FindingChannel, GamePathBuf, ScopeSet, SemanticDiagnostics,
 	SemanticIndex, Severity, SymbolKind, base_scope,
@@ -86,6 +87,18 @@ const ANALYSIS_CHECKS: &[AnalysisCheck] = &[
 		run: run_scope_type_mismatch_check,
 	},
 	AnalysisCheck {
+		rule_ids: &["effect-field-shape"],
+		run: run_effect_field_shape_check,
+	},
+	AnalysisCheck {
+		rule_ids: &["schema-scope-mismatch"],
+		run: run_schema_scope_mismatch_check,
+	},
+	AnalysisCheck {
+		rule_ids: &["cross-callable-scope"],
+		run: run_cross_callable_scope_check,
+	},
+	AnalysisCheck {
 		rule_ids: &["mergeable-overlap"],
 		run: run_cross_mod_overlap_advisories_check,
 	},
@@ -141,6 +154,27 @@ fn run_unknown_scope_type_check(context: &AnalysisCheckContext<'_>) -> AnalysisC
 fn run_scope_type_mismatch_check(context: &AnalysisCheckContext<'_>) -> AnalysisCheckFindings {
 	AnalysisCheckFindings {
 		advisory: check_scope_type_mismatch(context.index),
+		..Default::default()
+	}
+}
+
+fn run_effect_field_shape_check(context: &AnalysisCheckContext<'_>) -> AnalysisCheckFindings {
+	AnalysisCheckFindings {
+		advisory: check_effect_field_shape(context.index),
+		..Default::default()
+	}
+}
+
+fn run_schema_scope_mismatch_check(context: &AnalysisCheckContext<'_>) -> AnalysisCheckFindings {
+	AnalysisCheckFindings {
+		advisory: check_schema_scope_mismatch(context.index),
+		..Default::default()
+	}
+}
+
+fn run_cross_callable_scope_check(context: &AnalysisCheckContext<'_>) -> AnalysisCheckFindings {
+	AnalysisCheckFindings {
+		advisory: check_cross_callable_scope(context.index),
 		..Default::default()
 	}
 }
@@ -270,21 +304,40 @@ fn check_unresolved_call_targets(
 			continue;
 		}
 		let lower_name = reference.name.to_ascii_lowercase();
-		let is_effect = || {
+		let is_scripted_effect = || {
 			!table
 				.of_kind(index, reference, SymbolKind::ScriptedEffect)
-				.is_empty() || definition_effect_keys.contains(&lower_name)
-				|| is_schema_effect(&reference.name)
+				.is_empty()
 		};
-		let is_trigger = || {
+		let is_scripted_trigger = || {
 			!table
 				.of_kind(index, reference, SymbolKind::ScriptedTrigger)
-				.is_empty() || definition_trigger_keys.contains(&lower_name)
+				.is_empty()
+		};
+		let is_any_effect = || {
+			is_scripted_effect()
+				|| definition_effect_keys.contains(&lower_name)
+				|| is_schema_effect(&reference.name)
+		};
+		let is_any_trigger = || {
+			is_scripted_trigger()
+				|| definition_trigger_keys.contains(&lower_name)
 				|| is_schema_trigger(&reference.name)
 		};
+		// Schema triggers can legitimately appear inside effect bodies
+		// (scripted_effect definitions commonly use trigger-like commands),
+		// so suppress both `call-in-wrong-position` and
+		// `unresolved-call-target` for that direction. The reverse —
+		// effects inside trigger-only blocks — IS wrong and stays flagged.
+		let is_schema_trig = is_schema_trigger(&reference.name);
 		let (resolves, other_kind) = match reference.kind {
-			SymbolKind::ScriptedEffect => (is_effect(), is_trigger()),
-			SymbolKind::ScriptedTrigger => (is_trigger(), is_effect()),
+			SymbolKind::ScriptedEffect => {
+				(is_any_effect() || is_schema_trig, is_scripted_trigger())
+			}
+			SymbolKind::ScriptedTrigger => (
+				is_any_trigger(),
+				is_scripted_effect() || is_schema_effect(&reference.name),
+			),
 			_ => (false, false),
 		};
 		if resolves {
@@ -616,6 +669,438 @@ fn check_scope_type_mismatch(index: &SemanticIndex) -> Vec<Finding> {
 			confidence: Some(0.55),
 		});
 	}
+	findings
+}
+
+/// Check for scalar values assigned where the schema expects a block, and
+/// vice versa. Mirrors the editor's V006 (`SCHEMA_SHAPE_CODE`) at the CLI
+/// level, using the same CWT schema to determine expected value shapes.
+fn check_effect_field_shape(index: &SemanticIndex) -> Vec<Finding> {
+	let engine = rule_engine();
+	let profile = eu4();
+	let mut findings = Vec::new();
+
+	// Build a quick lookup: (mod_id, path, line, column, key) → true if scalar
+	let scalar_set: HashSet<(&str, &GamePathBuf, usize, usize, &str)> = index
+		.scalar_assignments
+		.iter()
+		.map(|sa| {
+			(
+				sa.mod_id.as_str(),
+				&sa.path,
+				sa.line,
+				sa.column,
+				sa.key.as_str(),
+			)
+		})
+		.collect();
+
+	// For each key usage, check if the schema declares an expected shape and
+	// whether the actual shape matches.
+	let mut seen = HashSet::new();
+	for usage in &index.key_usages {
+		// Skip files whose content family has no statically determinable
+		// shape expectations (callables, UI, etc.).
+		if profile
+			.classify_content_family(&usage.path)
+			.is_some_and(|descriptor| descriptor.scope_policy.dynamic_scope)
+		{
+			continue;
+		}
+
+		let key_lower = usage.key.to_ascii_lowercase();
+		// Try both trigger and effect aliases — a key may be declared in
+		// either category.
+		let alias = engine
+			.alias(CompiledAliasCategory::Effect, &key_lower)
+			.or_else(|| engine.alias(CompiledAliasCategory::Trigger, &key_lower));
+		let Some(alias) = alias else {
+			continue;
+		};
+
+		let expects_block = matches!(alias.value, CompiledRuleValue::Block(_));
+		let is_scalar = scalar_set.contains(&(
+			usage.mod_id.as_str(),
+			&usage.path,
+			usage.line,
+			usage.column,
+			usage.key.as_str(),
+		));
+
+		// If the schema expects a block but the assignment is a scalar, flag it.
+		if expects_block && is_scalar {
+			let dedup_key = (
+				usage.mod_id.as_str(),
+				&usage.path,
+				usage.line,
+				usage.column,
+				usage.key.as_str(),
+			);
+			if !seen.insert(dedup_key) {
+				continue;
+			}
+			findings.push(Finding {
+				rule_id: "effect-field-shape".to_string(),
+				severity: Severity::Error,
+				channel: FindingChannel::Advisory,
+				message: format!(
+					"value for `{}` is a schema block, but this assignment uses a scalar",
+					usage.key
+				),
+				mod_id: Some(usage.mod_id.clone()),
+				path: Some(usage.path.clone()),
+				source_file: None,
+				evidence: Some(format!("schema expects block; scope_id={}", usage.scope_id)),
+				line: Some(usage.line),
+				column: Some(usage.column),
+				confidence: Some(0.90),
+			});
+		}
+	}
+	findings
+}
+
+/// Schema-aware scope match: for every key usage whose key is a
+/// scope-constrained schema alias (trigger or effect), check whether the
+/// effective scope at the usage site is compatible with the schema's declared
+/// scope.  Complements the hardcoded `check_scope_type_mismatch` by covering
+/// any key the schema itself declares scope for.
+fn check_schema_scope_mismatch(index: &SemanticIndex) -> Vec<Finding> {
+	let engine = rule_engine();
+	let callable_scope_map = build_inferred_callable_scope_map(index);
+	let inferred_masks = collect_inferred_callable_masks(index);
+	let profile = eu4();
+	let mut findings = Vec::new();
+	let mut seen = HashSet::new();
+
+	for usage in &index.key_usages {
+		if profile
+			.classify_content_family(&usage.path)
+			.is_some_and(|descriptor| descriptor.scope_policy.dynamic_scope)
+		{
+			continue;
+		}
+
+		let key_lower = usage.key.to_ascii_lowercase();
+		let alias = engine
+			.alias(CompiledAliasCategory::Effect, &key_lower)
+			.or_else(|| engine.alias(CompiledAliasCategory::Trigger, &key_lower));
+		let Some(alias) = alias else {
+			continue;
+		};
+
+		// Aliases scoped to "any" are universal — skip.
+		if alias.attributes.scope.is_empty() || alias.attributes.scope.iter().any(|s| s == "any") {
+			continue;
+		}
+
+		let effective = effective_scope_mask_with_overrides(
+			index,
+			&callable_scope_map,
+			&inferred_masks,
+			usage.scope_id,
+		);
+		if effective.is_empty() {
+			// `unknown-scope-type` already covers these.
+			continue;
+		}
+
+		// Check if the effective scope type name matches any declared scope.
+		let scope_name = scope_type_name(&effective);
+		if scope_name.is_none()
+			|| alias
+				.attributes
+				.scope
+				.iter()
+				.any(|declared| Some(declared.as_str()) == scope_name)
+		{
+			continue;
+		}
+
+		let dedup_key = (
+			usage.mod_id.as_str(),
+			&usage.path,
+			usage.line,
+			usage.column,
+			usage.key.as_str(),
+		);
+		if !seen.insert(dedup_key) {
+			continue;
+		}
+
+		let expected = alias.attributes.scope.join(", ");
+		let actual = scope_name.unwrap_or("unknown");
+		findings.push(Finding {
+			rule_id: "schema-scope-mismatch".to_string(),
+			severity: Severity::Warning,
+			channel: FindingChannel::Advisory,
+			message: format!(
+				"`{}` is scoped to [{}], but current scope is `{}`",
+				usage.key, expected, actual
+			),
+			mod_id: Some(usage.mod_id.clone()),
+			path: Some(usage.path.clone()),
+			source_file: None,
+			evidence: Some(format!(
+				"schema declares scope [{}]; scope_id={}",
+				expected, usage.scope_id
+			)),
+			line: Some(usage.line),
+			column: Some(usage.column),
+			confidence: Some(0.70),
+		});
+	}
+	findings
+}
+
+/// Map a scope set to its primary type name for display.
+fn scope_type_name(set: &ScopeSet) -> Option<&'static str> {
+	if *set == scope_mask(base_scope::country()) {
+		Some("country")
+	} else if *set == scope_mask(base_scope::province()) {
+		Some("province")
+	} else {
+		None
+	}
+}
+
+/// Cross-callable scope tracing: when a scripted trigger or effect is called
+/// from a scope that is incompatible with the commands inside its definition,
+/// flag the mismatch with the call chain.
+///
+/// Walks into scripted_trigger and scripted_effect definitions reachable from
+/// key_usage call sites, checking each internal command against the caller's
+/// effective scope. Bounded by a recursion limit to prevent infinite loops.
+fn check_cross_callable_scope(index: &SemanticIndex) -> Vec<Finding> {
+	let engine = rule_engine();
+	let callable_scope_map = build_inferred_callable_scope_map(index);
+	let inferred_masks = collect_inferred_callable_masks(index);
+	let mut findings = Vec::new();
+	let mut seen = HashSet::new();
+	const MAX_DEPTH: usize = 16;
+
+	/// Resolve a reference name to definition indices. Returns empty if
+	/// not found.
+	fn resolve_def_ids(index: &SemanticIndex, kind: SymbolKind, name: &str) -> Vec<usize> {
+		// Build a minimal synthetic reference for lookup.
+		let synthetic_ref = crate::model::SymbolReference {
+			kind,
+			name: name.to_string(),
+			module: String::new(),
+			mod_id: String::new(),
+			path: crate::model::GamePathBuf::parse("_synthetic.txt").expect("valid game path"),
+			line: 0,
+			column: 0,
+			scope_id: 0,
+			provided_params: Vec::new(),
+			param_bindings: Vec::new(),
+			schema_alias: false,
+		};
+		if kind == SymbolKind::ScriptedEffect {
+			crate::game::eu4::script::resolve_scripted_effect_reference_targets(
+				index,
+				&synthetic_ref,
+			)
+		} else {
+			crate::game::eu4::script::resolve_scripted_trigger_reference_targets(
+				index,
+				&synthetic_ref,
+			)
+		}
+	}
+
+	let def_by_id: HashMap<usize, &crate::model::SymbolDefinition> =
+		index.definitions.iter().enumerate().collect();
+
+	// Stack: (caller_scope_id, definition_id, depth, call_chain)
+	struct Pending<'a> {
+		def_id: usize,
+		caller_scope_id: usize,
+		depth: usize,
+		call_chain: Vec<&'a str>,
+	}
+
+	let mut pending_stack: Vec<Pending<'_>> = Vec::new();
+
+	// Phase 1: seed from references (scripted_effect/trigger calls).
+	for reference in &index.references {
+		if !matches!(
+			reference.kind,
+			SymbolKind::ScriptedEffect | SymbolKind::ScriptedTrigger
+		) {
+			continue;
+		}
+		let def_ids = resolve_def_ids(index, reference.kind, reference.name.as_str());
+		for &def_id in &def_ids {
+			pending_stack.push(Pending {
+				def_id,
+				caller_scope_id: reference.scope_id,
+				depth: 1,
+				call_chain: vec![reference.name.as_str()],
+			});
+		}
+	}
+
+	// Phase 2: seed from key_usages (direct callable invocations).
+	for usage in &index.key_usages {
+		// Skip schema-declared commands.
+		let key_lower = usage.key.to_ascii_lowercase();
+		if engine
+			.alias(CompiledAliasCategory::Effect, &key_lower)
+			.or_else(|| engine.alias(CompiledAliasCategory::Trigger, &key_lower))
+			.is_some()
+		{
+			continue;
+		}
+
+		for kind in [SymbolKind::ScriptedEffect, SymbolKind::ScriptedTrigger] {
+			let def_ids = resolve_def_ids(index, kind, usage.key.as_str());
+			for &def_id in &def_ids {
+				pending_stack.push(Pending {
+					def_id,
+					caller_scope_id: usage.scope_id,
+					depth: 1,
+					call_chain: vec![usage.key.as_str()],
+				});
+			}
+		}
+	}
+
+	while let Some(pending) = pending_stack.pop() {
+		if pending.depth > MAX_DEPTH {
+			continue;
+		}
+
+		let Some(def) = def_by_id.get(&pending.def_id) else {
+			continue;
+		};
+		let def_scope_id = def.scope_id;
+
+		// Compute the effective scope at the call site. When the key_usage
+		// has root scope (0) — a definition body rather than a call site —
+		// walk up the scope chain to find the nearest scope ancestor with a
+		// non-empty effective mask.
+		let caller_scope = {
+			let mut sid = pending.caller_scope_id;
+			loop {
+				let scope = effective_scope_mask_with_overrides(
+					index,
+					&callable_scope_map,
+					&inferred_masks,
+					sid,
+				);
+				if !scope.is_empty() || sid == 0 {
+					break scope;
+				}
+				if let Some(parent) = index.scopes.get(sid).and_then(|s| s.parent) {
+					sid = parent;
+				} else {
+					break scope;
+				}
+			}
+		};
+
+		// Check each key_usage inside this definition's direct scope.
+		for inner_usage in &index.key_usages {
+			if inner_usage.scope_id != def_scope_id {
+				continue;
+			}
+
+			// DO NOT skip dynamic-scope families here — the whole point of
+			// cross-callable tracing is to validate definition bodies
+			// against the caller's concrete scope context.
+
+			let key_lower = inner_usage.key.to_ascii_lowercase();
+
+			// Check if this inner key is a schema alias with scope constraints.
+			let alias = engine
+				.alias(CompiledAliasCategory::Effect, &key_lower)
+				.or_else(|| engine.alias(CompiledAliasCategory::Trigger, &key_lower));
+			let Some(alias) = alias else {
+				// Not a schema-declared key — may be a nested callable.
+				// Push it onto the stack for recursive tracing.
+				for kind in [SymbolKind::ScriptedEffect, SymbolKind::ScriptedTrigger] {
+					let inner_def_ids = resolve_def_ids(index, kind, inner_usage.key.as_str());
+					for &target_id in &inner_def_ids {
+						if target_id == pending.def_id {
+							continue;
+						}
+						let mut chain = pending.call_chain.clone();
+						chain.push(inner_usage.key.as_str());
+						pending_stack.push(Pending {
+							def_id: target_id,
+							caller_scope_id: pending.caller_scope_id,
+							depth: pending.depth + 1,
+							call_chain: chain,
+						});
+					}
+				}
+				continue;
+			};
+
+			if alias.attributes.scope.is_empty()
+				|| alias.attributes.scope.iter().any(|s| s == "any")
+			{
+				continue;
+			}
+
+			if caller_scope.is_empty() {
+				continue;
+			}
+
+			let scope_name = scope_type_name(&caller_scope);
+			if scope_name.is_none()
+				|| alias
+					.attributes
+					.scope
+					.iter()
+					.any(|declared| Some(declared.as_str()) == scope_name)
+			{
+				continue;
+			}
+
+			let expected = alias.attributes.scope.join(", ");
+			let actual = scope_name.unwrap_or("unknown");
+			let chain_display: Vec<String> =
+				pending.call_chain.iter().map(|s| s.to_string()).collect();
+			let dedup_key = (
+				inner_usage.mod_id.as_str(),
+				&inner_usage.path,
+				inner_usage.line,
+				inner_usage.column,
+				inner_usage.key.as_str(),
+				pending.def_id,
+			);
+			if !seen.insert(dedup_key) {
+				continue;
+			}
+
+			findings.push(Finding {
+				rule_id: "cross-callable-scope".to_string(),
+				severity: Severity::Warning,
+				channel: FindingChannel::Advisory,
+				message: format!(
+					"`{}` is scoped to [{}], but called through {} in `{}` scope",
+					inner_usage.key,
+					expected,
+					chain_display.join(" → "),
+					actual
+				),
+				mod_id: Some(inner_usage.mod_id.clone()),
+				path: Some(inner_usage.path.clone()),
+				source_file: None,
+				evidence: Some(format!(
+					"scope mismatch through callable chain: {}; scope_id={}",
+					chain_display.join(" → "),
+					pending.caller_scope_id
+				)),
+				line: Some(inner_usage.line),
+				column: Some(inner_usage.column),
+				confidence: Some(0.65),
+			});
+		}
+	}
+
 	findings
 }
 
@@ -1280,6 +1765,9 @@ mod tests {
 				"missing-effect-parameter",
 				"unknown-scope-type",
 				"scope-type-mismatch",
+				"effect-field-shape",
+				"schema-scope-mismatch",
+				"cross-callable-scope",
 				"mergeable-overlap",
 				"unresolved-flag-reference",
 				"missing-localisation",

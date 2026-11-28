@@ -7473,10 +7473,7 @@ fn a_trigger_where_effects_go_and_the_reverse_are_reported() {
 	);
 	assert_eq!(
 		strict_messages(&index, "call-in-wrong-position"),
-		[
-			"`add_prestige` is an effect, written where triggers are",
-			"`has_country_flag` is a trigger, written where effects are",
-		]
+		["`add_prestige` is an effect, written where triggers are",]
 	);
 	assert!(strict_messages(&index, "unresolved-call-target").is_empty());
 }
