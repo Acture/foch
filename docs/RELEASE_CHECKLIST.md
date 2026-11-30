@@ -15,8 +15,10 @@ One tag and its source release to every channel:
   the VSIX packages, `foch-<version>-source.tar.gz`,
   `foch-<version>-winget-manifests.zip` and `SHA256SUMS.txt`;
 - crates.io: `foch-cli` and every workspace crate it builds from, `foch`,
-  `foch-annotation`, `foch-lsp`, `foch-runner` and `foch-test`
-  (`python -m foch_dev check` derives and enforces the set);
+  `foch-annotation`, `foch-lsp`, `foch-runtime`, `foch-test` and
+  `foch-plugin-sdk` (`python -m foch_dev check` derives and enforces the
+  set). They are published in dependency order: `foch-plugin-sdk`, `foch`,
+  `foch-annotation`, `foch-lsp`, `foch-test`, `foch-runtime`, `foch-cli`;
 - PyPI: the `foch` wheels;
 - WinGet: `Acture.Foch`, by pull request to `microsoft/winget-pkgs`;
 - Homebrew: the tap that `sync-homebrew-tap.yml` updates from the source archive.
@@ -117,9 +119,15 @@ carry no EU4 base data; users build it from their own game installation.
     `uv run --locked --project src/tools/foch-dev python -m foch_dev release preflight --tag vX.Y.Z`
     (with `GITHUB_TOKEN` exported). Then, from a clean checkout of that commit
     with both build submodules, run
-    `cargo publish --dry-run --locked -p foch -p foch-annotation -p foch-test -p foch-lsp -p foch-runner -p foch-cli`.
+    `cargo publish --dry-run --locked -p foch-plugin-sdk -p foch -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
     It needs no token and builds the crates against the crates.io grammar, as
     the real publish does; `crate-smoke` packages the grammar locally instead.
+    The crates belong in one command: cargo stages them in a temporary
+    registry, so each crate resolves the crates published before it in the
+    same run. A single crate on its own fails while a dependency of the same
+    release is not on crates.io yet (`failed to select a version for the
+    requirement foch = "=X.Y.Z"`), which is what the real publish hits in
+    the same order.
 14. ☐ Tag and push: `git tag -a vX.Y.Z -m "Foch X.Y.Z"`, then
     `git push origin vX.Y.Z`.
 15. ☐ Watch `release.yml`: the preflight, then `dist.yml` (wheels and archives
@@ -134,30 +142,34 @@ carry no EU4 base data; users build it from their own game installation.
     differs, and publishes it. Base-data assets added later with
     `scripts/upload_release_data_assets.sh` are not part of this comparison.
 16. ☐ crates.io, whenever the preflight notes that crates.io has no crate of
-    a published one yet: Trusted Publishing cannot create a crate, so that
-    release publishes its crates by hand. On the first release five of the six
-    do not exist yet: `foch-cli`, `foch-annotation`, `foch-lsp`, `foch-runner`
-    and `foch-test` (`foch` exists through the yanked 0.1.0). The same holds
-    for a later release after `foch-cli` gains a workspace dependency; with
-    `CRATES_IO_PUBLISH` set, its crate selection in `release.yml` fails before
-    anything is uploaded. Leave the variable unset for such a tag, or let that
-    job fail, and publish by hand after the GitHub release job succeeds.
-    Publishing earlier makes the preflight refuse the tag.
+    a published one yet: Trusted Publishing cannot create a crate, so the
+    first version of a new crate is published by hand, with an API token, and
+    its trusted publisher is added afterwards. `foch-runtime` is such a crate:
+    crates.io has no `foch-runtime` yet, so its first version is published by
+    hand. The same holds for any later release after `foch-cli` gains a
+    workspace dependency; with `CRATES_IO_PUBLISH` set, its crate selection
+    in `release.yml` fails before anything is uploaded. Leave the variable
+    unset for such a tag, or let that job fail, and publish by hand after the
+    GitHub release job succeeds. Publishing earlier makes the preflight refuse
+    the tag.
     - crates.io lets an account create a burst of 5 new crates, then 1 more
-      every 10 minutes. The first release's five fit in one burst only if the
-      account has not created other crates shortly before; otherwise expect
-      the limit to stop the publish part-way.
+      every 10 minutes. One new crate fits in a burst.
     - From a clean checkout of the tag with both build submodules, create a
-      crates.io API token limited to the published crates (on the first
-      release `foch`, `foch-annotation`, `foch-cli`, `foch-lsp`, `foch-runner`
-      and `foch-test`), with the publish-new and publish-update scopes and a
-      short expiry. With it in `CARGO_REGISTRY_TOKEN`, run
-      `cargo publish --locked` with `-p` for each crate that
+      crates.io API token limited to the published crates (`foch`,
+      `foch-annotation`, `foch-cli`, `foch-lsp`, `foch-plugin-sdk`,
+      `foch-runtime` and `foch-test`), with the publish-new and publish-update
+      scopes and a short expiry. With it in `CARGO_REGISTRY_TOKEN`, publish
+      the crates
       `uv run --locked --project src/tools/foch-dev python -m foch_dev release unpublished --allow-new`
-      prints; on the first release that is
-      `cargo publish --locked -p foch -p foch-annotation -p foch-test -p foch-lsp -p foch-runner -p foch-cli`.
-      cargo publishes them in dependency order and waits for each to reach
-      the index.
+      prints, one crate per command, in that order:
+      `cargo publish --locked -p foch-plugin-sdk`, then `-p foch`, then
+      `-p foch-annotation`, `-p foch-lsp`, `-p foch-test`, `-p foch-runtime`,
+      then `-p foch-cli`. That order is the dependency order: a crate comes
+      after every workspace crate it depends on, so crates.io holds each
+      dependency before the crate that needs it. cargo waits for each upload
+      to reach the index. A crate whose dependency is not on crates.io yet
+      fails to package (`failed to select a version for the requirement`),
+      which is why the order is not optional.
     - Publishing several crates is not atomic. If the rate limit or anything
       else stops it, wait as crates.io says and re-run the command with only
       the crates still missing, which `release unpublished --allow-new`
@@ -167,6 +179,14 @@ carry no EU4 base data; users build it from their own game installation.
       `CRATES_IO_PUBLISH` for later releases, whose `release.yml` publishes
       exactly the crates `release unpublished` lists. If that job failed for
       this tag, "Re-run failed jobs" now finds nothing left to publish.
+    - The plugin SDK is a special case: crates.io has `foch-plugin-sdk 0.0.1`
+      under AGPL-3.0-only, published before the repository gave the SDK its
+      permissive `MIT OR Apache-2.0` license, and crates.io versions are
+      immutable. Publishing the permissively licensed SDK therefore needs a
+      new SDK version, and every plugin's `foch-plugin-sdk = "0.0.1"`
+      requirement widened, because that caret excludes 0.0.2. Until then the
+      published crates resolve the AGPL SDK 0.0.1, which the AGPL-licensed
+      crates that depend on it are compatible with.
 17. ☐ WinGet: after `winget-release-verify` installed from them, submit the
     three files of the release asset `foch-<version>-winget-manifests.zip`
     (`manifests/a/Acture/Foch/<version>/`) unchanged as one pull request to

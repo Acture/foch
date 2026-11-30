@@ -590,6 +590,45 @@ def published_crates(packages: list[CargoPackage]) -> tuple[str, ...]:
 	return tuple(sorted(reached))
 
 
+def publish_order(packages: list[CargoPackage]) -> tuple[str, ...]:
+	"""The published crates in the order a release publishes them.
+
+	A crate comes after every workspace crate it depends on, so crates.io
+	holds a dependency before the crate that needs it. Crates that do not
+	depend on each other keep the alphabetical order of `published_crates`.
+	"""
+	published: tuple[str, ...] = published_crates(packages)
+	by_name: dict[str, CargoPackage] = {
+		package["name"]: package for package in packages
+	}
+	by_directory: dict[Path, CargoPackage] = packages_by_directory(packages)
+	dependencies: dict[str, set[str]] = {name: set() for name in published}
+	for name in published:
+		for dependency in by_name[name]["dependencies"]:
+			path: str | None = dependency.get("path")
+			if path is None or dependency["kind"] not in CLOSURE_DEPENDENCY_KINDS:
+				continue
+			target: CargoPackage | None = by_directory.get(Path(path).resolve())
+			if target is not None and target["name"] in dependencies:
+				dependencies[name].add(target["name"])
+	ordered: list[str] = []
+	placed: set[str] = set()
+	while len(ordered) < len(published):
+		ready: list[str] = sorted(
+			name
+			for name in published
+			if name not in placed and dependencies[name] <= placed
+		)
+		if not ready:
+			raise ValueError(
+				"the published crates depend on each other in a cycle: "
+				f"{sorted(set(published) - placed)}"
+			)
+		ordered.extend(ready)
+		placed.update(ready)
+	return tuple(ordered)
+
+
 def publishable_closure_problems(packages: list[CargoPackage]) -> list[str]:
 	"""Why the published crates would not build from registry artifacts alone.
 

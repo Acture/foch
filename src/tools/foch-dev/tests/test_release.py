@@ -639,7 +639,7 @@ class UnpublishedCratesTests(unittest.TestCase):
 			missing = unpublished_crates(
 				workspace_packages(repo), services(fetch), allow_new=True
 			)
-		self.assertEqual(missing, ["foch-cli", "foch-lsp", "foch-runner", "foch-test"])
+		self.assertEqual(missing, ["foch-lsp", "foch-runner", "foch-test", "foch-cli"])
 
 	def test_a_crate_crates_io_lacks_fails_unless_allowed(self) -> None:
 		# The release job's Trusted Publishing token cannot create them, so it
@@ -656,8 +656,8 @@ class UnpublishedCratesTests(unittest.TestCase):
 			)
 			with self.assertRaisesRegex(
 				ValueError,
-				"crates.io has no foch-annotation, foch-cli, foch-lsp, foch-runner, "
-				"foch-test crate yet",
+				"crates.io has no foch-annotation, foch-lsp, foch-runner, foch-test, "
+				"foch-cli crate yet",
 			):
 				unpublished_crates(
 					workspace_packages(repo), services(fetch), allow_new=False
