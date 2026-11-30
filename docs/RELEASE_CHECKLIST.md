@@ -119,7 +119,7 @@ carry no EU4 base data; users build it from their own game installation.
     `uv run --locked --project src/tools/foch-dev python -m foch_dev release preflight --tag vX.Y.Z`
     (with `GITHUB_TOKEN` exported). Then, from a clean checkout of that commit
     with both build submodules, run
-    `cargo publish --dry-run --locked -p foch-plugin-sdk -p foch -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
+    `cargo publish --dry-run --locked --allow-dirty -p foch-plugin-sdk -p foch -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
     It needs no token and builds the crates against the crates.io grammar, as
     the real publish does; `crate-smoke` packages the grammar locally instead.
     The crates belong in one command: cargo stages them in a temporary
@@ -127,7 +127,12 @@ carry no EU4 base data; users build it from their own game installation.
     same run. A single crate on its own fails while a dependency of the same
     release is not on crates.io yet (`failed to select a version for the
     requirement foch = "=X.Y.Z"`), which is what the real publish hits in
-    the same order.
+    the same order. `--allow-dirty` is required for the `foch` crate: it
+    ships its CWT rule pack from the cwtools-eu4-config submodule, whose
+    files the parent repository does not track, so cargo refuses to package
+    them otherwise ("66 files in the working directory contain changes that
+    were not yet committed into git"). A checkout of the tag with the
+    submodule initialized carries nothing else uncommitted.
 14. ☐ Tag and push: `git tag -a vX.Y.Z -m "Foch X.Y.Z"`, then
     `git push origin vX.Y.Z`.
 15. ☐ Watch `release.yml`: the preflight, then `dist.yml` (wheels and archives
@@ -162,14 +167,17 @@ carry no EU4 base data; users build it from their own game installation.
       the crates
       `uv run --locked --project src/tools/foch-dev python -m foch_dev release unpublished --allow-new`
       prints, one crate per command, in that order:
-      `cargo publish --locked -p foch-plugin-sdk`, then `-p foch`, then
-      `-p foch-annotation`, `-p foch-lsp`, `-p foch-test`, `-p foch-runtime`,
-      then `-p foch-cli`. That order is the dependency order: a crate comes
-      after every workspace crate it depends on, so crates.io holds each
-      dependency before the crate that needs it. cargo waits for each upload
-      to reach the index. A crate whose dependency is not on crates.io yet
-      fails to package (`failed to select a version for the requirement`),
-      which is why the order is not optional.
+      `cargo publish --locked --allow-dirty -p foch-plugin-sdk`, then `-p foch`,
+      then `-p foch-annotation`, `-p foch-lsp`, `-p foch-test`,
+      `-p foch-runtime`, then `-p foch-cli`. That order is the dependency
+      order: a crate comes after every workspace crate it depends on, so
+      crates.io holds each dependency before the crate that needs it. cargo
+      waits for each upload to reach the index. A crate whose dependency is
+      not on crates.io yet fails to package (`failed to select a version for
+      the requirement`), which is why the order is not optional.
+      `--allow-dirty` is required for the `foch` crate, whose CWT rule pack
+      comes from a submodule the parent repository does not track; the
+      checkout is the tag, so nothing else is uncommitted.
     - Publishing several crates is not atomic. If the rate limit or anything
       else stops it, wait as crates.io says and re-run the command with only
       the crates still missing, which `release unpublished --allow-new`

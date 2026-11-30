@@ -459,6 +459,10 @@ jobs:
       # holds each dependency before the crate that needs it. cargo waits for
       # the index to carry an upload before the next one starts, and a crate
       # whose dependency is not on crates.io yet fails instead of uploading.
+      # --allow-dirty: the `foch` crate ships its CWT rule pack from the
+      # cwtools-eu4-config submodule, whose files the parent repository does
+      # not track, so cargo refuses to package them without the flag. The
+      # checkout is the tag, and the submodule is pinned by its gitlink.
       - name: Publish the selected crates
         if: steps.select.outputs.publish == 'true'
         shell: bash
@@ -467,7 +471,7 @@ jobs:
         run: |
           set -euo pipefail
           while read -r crate; do
-            cargo publish --locked -p "$crate"
+            cargo publish --locked --allow-dirty -p "$crate"
           done < "$RUNNER_TEMP/unpublished-crates.txt"
 
   publish-pypi:
