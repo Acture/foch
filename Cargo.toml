@@ -45,6 +45,7 @@ foch-runtime = { path = "src/packages/foch-runtime", version = "=0.0.3" }
 foch = { path = "src/packages/foch", version = "=0.0.3" }
 foch-annotation = { path = "src/packages/foch-annotation", version = "=0.0.3" }
 foch-lsp = { path = "src/packages/foch-lsp", version = "=0.0.3" }
+foch-plugin-sdk = { path = "src/packages/foch-plugin-sdk", version = "=0.0.3" }
 foch-test = { path = "src/packages/foch-test", version = "=0.0.3" }
 tree-sitter-paradox = { path = "src/packages/tree-sitter-paradox", version = "=0.3.0" }
 bincode = "1.3.3"

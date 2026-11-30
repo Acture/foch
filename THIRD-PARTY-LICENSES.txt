@@ -5183,7 +5183,7 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-- foch-plugin-sdk 0.0.1 (https://github.com/Acture/foch)
+- foch-plugin-sdk 0.0.3 (https://github.com/Acture/foch)
 
 MIT License
 

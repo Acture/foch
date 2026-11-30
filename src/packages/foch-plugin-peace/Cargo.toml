@@ -13,7 +13,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-foch-plugin-sdk = { path = "../foch-plugin-sdk", version = "=0.0.1" }
+foch-plugin-sdk.workspace = true
 foch-runtime = { path = "../foch-runtime", version = "=0.0.3", default-features = false }
 
 [dev-dependencies]

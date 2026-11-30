@@ -1,10 +1,11 @@
 [package]
 name = "foch-plugin-sdk"
-# crates.io has 0.0.1 under AGPL-3.0-only, and crates.io versions are
-# immutable: shipping this permissively licensed SDK needs a new version, and
-# every plugin's `foch-plugin-sdk = "0.0.1"` requirement widened, because that
-# caret excludes 0.0.2.
-version = "0.0.1"
+# crates.io keeps 0.0.1 under AGPL-3.0-only, and crates.io versions are
+# immutable: the permissively licensed SDK therefore ships from 0.0.3 on.
+# The version tracks the workspace, so every release publishes the SDK the
+# engine was built against, and a plugin's `foch-plugin-sdk` requirement has
+# to accept it (a `0.0.1` caret excludes 0.0.3).
+version.workspace = true
 edition = "2024"
 rust-version = "1.95"
 # The SDK carries only the ABI contract, so a plugin can build against it
