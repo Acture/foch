@@ -13,7 +13,9 @@ One tag and its source release to every channel:
 - the GitHub release: `foch-<version>-<target>.tar.gz` (`.zip` for
   `win32-x64`) for `linux-x64`, `darwin-arm64` and `win32-x64`, the PyPI wheels,
   the VSIX packages, `foch-<version>-source.tar.gz`,
-  `foch-<version>-winget-manifests.zip` and `SHA256SUMS.txt`;
+  `foch-<version>-winget-manifests.zip`,
+  `foch-<version>-win32-x64-portable.zip`,
+  `foch-<version>-win32-x64-portable.manifest.txt` and `SHA256SUMS.txt`;
 - crates.io: `foch-cli` and every workspace crate it builds from, `foch`,
   `foch-annotation`, `foch-lsp`, `foch-runtime`, `foch-test` and
   `foch-plugin-sdk` (`python -m foch_dev check` derives and enforces the
@@ -86,7 +88,7 @@ carry no EU4 base data; users build it from their own game installation.
 
 6. ☐ Set the version before any gate, so every gate runs on the commit you tag:
    - in `Cargo.toml`, `[workspace.package] version` and the `version = "=X.Y.Z"`
-     pins on the five published path dependencies in `[workspace.dependencies]`
+     pins on the six published path dependencies in `[workspace.dependencies]`
      (`foch_dev check` refuses a stale one);
    - `cargo update --workspace`, so `Cargo.lock` lists every workspace crate
      except `tree-sitter-paradox` at X.Y.Z;
@@ -119,7 +121,7 @@ carry no EU4 base data; users build it from their own game installation.
     `uv run --locked --project src/tools/foch-dev python -m foch_dev release preflight --tag vX.Y.Z`
     (with `GITHUB_TOKEN` exported). Then, from a clean checkout of that commit
     with both build submodules, run
-    `cargo publish --dry-run --locked --allow-dirty -p foch -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
+    `cargo publish --dry-run --locked --allow-dirty -p foch-plugin-sdk -p foch -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
     It needs no token and builds the crates against the crates.io grammar, as
     the real publish does; `crate-smoke` packages the grammar locally instead.
     The crates belong in one command: cargo stages them in a temporary
@@ -133,8 +135,9 @@ carry no EU4 base data; users build it from their own game installation.
     them otherwise ("66 files in the working directory contain changes that
     were not yet committed into git"). A checkout of the tag with the
     submodule initialized carries nothing else uncommitted.
-    `foch-plugin-sdk` keeps its own version and is not part of the release:
-    crates.io has its 0.0.1, so it is neither dry-run nor published again.
+    `foch-plugin-sdk` is part of the release: its version tracks the
+    workspace, so the release publishes it first, and the dry run stages it
+    before the crates that depend on it.
 14. ☐ Tag and push: `git tag -a vX.Y.Z -m "Foch X.Y.Z"`, then
     `git push origin vX.Y.Z`.
 15. ☐ Watch `release.yml`: the preflight, then `dist.yml` (wheels and archives
@@ -169,9 +172,10 @@ carry no EU4 base data; users build it from their own game installation.
       the crates
       `uv run --locked --project src/tools/foch-dev python -m foch_dev release unpublished --allow-new`
       prints, one crate per command, in that order:
-      `cargo publish --locked --allow-dirty -p foch`, then `-p foch-annotation`,
-      then `-p foch-lsp`, then `-p foch-test`, then `-p foch-runtime`, then
-      `-p foch-cli`. That order is the dependency order: a crate comes
+      `cargo publish --locked --allow-dirty -p foch-plugin-sdk`, then `-p foch`,
+      then `-p foch-annotation`, then `-p foch-lsp`, then `-p foch-test`, then
+      `-p foch-runtime`, then `-p foch-cli`. That order is the dependency
+      order: a crate comes
       after every workspace crate it depends on, so crates.io holds each
       dependency before the crate that needs it. cargo
       waits for each upload to reach the index. A crate whose dependency is
@@ -180,25 +184,27 @@ carry no EU4 base data; users build it from their own game installation.
       `--allow-dirty` is required for the `foch` crate, whose CWT rule pack
       comes from a submodule the parent repository does not track; the
       checkout is the tag, so nothing else is uncommitted.
-      `foch-plugin-sdk` keeps its own version and is not part of the release:
-      crates.io has its 0.0.1, so `release unpublished` does not list it.
     - Publishing several crates is not atomic. If the rate limit or anything
       else stops it, wait as crates.io says and re-run the command with only
       the crates still missing, which `release unpublished --allow-new`
       prints. Then revoke the token.
-    - Add a trusted publisher to each new crate (owner `Acture`, repository
-      `foch`, workflow `release.yml`, environment `crates-io`) and set
+    - Add a trusted publisher to each crate of the published set and set
       `CRATES_IO_PUBLISH` for later releases, whose `release.yml` publishes
       exactly the crates `release unpublished` lists. If that job failed for
-      this tag, "Re-run failed jobs" now finds nothing left to publish.
-    - The plugin SDK is a special case: crates.io has `foch-plugin-sdk 0.0.1`
+      this tag, "Re-run failed jobs" now finds nothing left to publish. The
+      configuration is the same for each of the seven crates, `foch-plugin-sdk`,
+      `foch`, `foch-annotation`, `foch-cli`, `foch-lsp`, `foch-runtime` and
+      `foch-test`: crates.io owner `Acture`, trusted publisher owner `Acture`,
+      repository `foch`, workflow `release.yml`, environment `crates-io`.
+    - The plugin SDK is a special case: crates.io keeps `foch-plugin-sdk 0.0.1`
       under AGPL-3.0-only, published before the repository gave the SDK its
       permissive `MIT OR Apache-2.0` license, and crates.io versions are
-      immutable. Publishing the permissively licensed SDK therefore needs a
-      new SDK version, and every plugin's `foch-plugin-sdk = "0.0.1"`
-      requirement widened, because that caret excludes 0.0.2. Until then the
-      published crates resolve the AGPL SDK 0.0.1, which the AGPL-licensed
-      crates that depend on it are compatible with.
+      immutable. The permissively licensed SDK therefore ships as a new
+      version, 0.0.3, whose version tracks the workspace from now on, so every
+      release publishes it. Plugins depend on it with the range
+      `foch-plugin-sdk = ">=0.0.3, <0.1"`, so that the AGPL 0.0.1 on
+      crates.io never resolves next to the SDK the engine ships. The AGPL
+      0.0.1 stays on crates.io; only a new version can carry the new license.
 17. ☐ WinGet: after `winget-release-verify` installed from them, submit the
     three files of the release asset `foch-<version>-winget-manifests.zip`
     (`manifests/a/Acture/Foch/<version>/`) unchanged as one pull request to
