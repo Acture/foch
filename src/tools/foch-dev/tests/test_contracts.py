@@ -12,11 +12,13 @@ from foch_dev.contracts import (
 	publish_order,
 	publishable_closure_problems,
 	published_crates,
+	release_checklist_problems,
 	source_violations,
 	verify_desktop_frontend_dependencies,
 	verify_desktop_rust_dependencies,
 	verify_publishable_closure,
 	verify_schema_in_package,
+	workflow_problems,
 )
 from foch_dev.schema import SCHEMA_DIR, SUPPLEMENT_DIR
 
@@ -397,6 +399,124 @@ class SchemaLocationTests(unittest.TestCase):
 
 
 LICENSE: str = "AGPL-3.0-only AND GPL-3.0-only AND MIT"
+
+
+def write_checklist(repo_root: Path, commands: str) -> None:
+	path = repo_root / "docs/RELEASE_CHECKLIST.md"
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_text(f"# Release runbook\n\n{commands}\n", encoding="utf-8")
+
+
+DIST_WORKFLOW: str = """name: dist
+jobs:
+  portable:
+    steps:
+      - name: Package
+        run: uv run python -m foch_dev portable package --out release
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-win32-x64
+          path: release/*
+"""
+
+
+def write_workflows(repo_root: Path, download: str) -> None:
+	workflows = repo_root / ".github/workflows"
+	workflows.mkdir(parents=True, exist_ok=True)
+	(workflows / "dist.yml").write_text(DIST_WORKFLOW, encoding="utf-8")
+	(workflows / "release.yml").write_text(
+		f"""name: release
+jobs:
+  github-release:
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v8
+        with:
+          name: {download}
+          path: dist
+""",
+		encoding="utf-8",
+	)
+
+
+class ReleaseChecklistTests(unittest.TestCase):
+	def test_accepts_a_checklist_that_names_every_published_crate(self) -> None:
+		packages = workspace_packages()
+		with tempfile.TemporaryDirectory() as directory:
+			repo_root = Path(directory)
+			write_checklist(repo_root, " ".join(f"-p {name}" for name in PUBLISHED))
+			self.assertEqual(release_checklist_problems(repo_root, packages), [])
+
+	def test_reports_a_crate_that_left_the_checklist(self) -> None:
+		packages = workspace_packages()
+		with tempfile.TemporaryDirectory() as directory:
+			repo_root = Path(directory)
+			write_checklist(
+				repo_root,
+				" ".join(f"-p {name}" for name in PUBLISHED if name != "foch"),
+			)
+			problems = release_checklist_problems(repo_root, packages)
+		self.assertEqual(
+			problems,
+			["docs/RELEASE_CHECKLIST.md does not name the published crate foch"],
+		)
+
+	def test_reports_a_crate_the_release_does_not_publish(self) -> None:
+		packages = workspace_packages()
+		with tempfile.TemporaryDirectory() as directory:
+			repo_root = Path(directory)
+			write_checklist(
+				repo_root,
+				" ".join(f"-p {name}" for name in PUBLISHED) + " -p foch-desktop",
+			)
+			problems = release_checklist_problems(repo_root, packages)
+		self.assertEqual(
+			problems,
+			[
+				"docs/RELEASE_CHECKLIST.md names foch-desktop, "
+				"which the release does not publish"
+			],
+		)
+
+	def test_reports_a_missing_checklist(self) -> None:
+		packages = workspace_packages()
+		with tempfile.TemporaryDirectory() as directory:
+			problems = release_checklist_problems(Path(directory), packages)
+		self.assertEqual(problems, ["docs/RELEASE_CHECKLIST.md is missing"])
+
+
+class WorkflowContractTests(unittest.TestCase):
+	def test_accepts_workflows_that_publish_the_portable_package(self) -> None:
+		with tempfile.TemporaryDirectory() as directory:
+			repo_root = Path(directory)
+			write_workflows(repo_root, "portable-win32-x64")
+			self.assertEqual(workflow_problems(repo_root), [])
+
+	def test_reports_a_release_workflow_that_drops_the_package(self) -> None:
+		with tempfile.TemporaryDirectory() as directory:
+			repo_root = Path(directory)
+			write_workflows(repo_root, "cli-win32-x64")
+			problems = workflow_problems(repo_root)
+		self.assertEqual(
+			problems,
+			[
+				".github/workflows/release.yml does not download the "
+				"portable-win32-x64 artifact"
+			],
+		)
+
+	def test_reports_a_dist_workflow_that_builds_no_package(self) -> None:
+		with tempfile.TemporaryDirectory() as directory:
+			repo_root = Path(directory)
+			write_workflows(repo_root, "portable-win32-x64")
+			(repo_root / ".github/workflows/dist.yml").write_text(
+				"name: dist\njobs:\n  portable:\n    steps: []\n", encoding="utf-8"
+			)
+			problems = workflow_problems(repo_root)
+		self.assertEqual(
+			problems, [".github/workflows/dist.yml does not upload a portable package"]
+		)
 
 
 def write_distribution_files(

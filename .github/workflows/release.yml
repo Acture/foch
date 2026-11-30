@@ -3,13 +3,14 @@
 # The preflight refuses a tag any channel would reject or misplace before
 # anything is built. dist.yml builds and verifies the wheels and archives; the
 # GitHub release carries them with the VSIX, the source archive, the WinGet
-# manifests rendered from the Windows archive and SHA256SUMS.txt. Pushing the
-# tag publishes the GitHub release and, once the tap token exists, updates the
-# Homebrew tap. crates.io and PyPI publish only where the maintainer enabled
-# them (CRATES_IO_PUBLISH and PYPI_PUBLISH repository variables) and approves
-# their environment. WinGet is verified against the published manifests here,
-# but submitted to winget-pkgs by the maintainer. Trusted Publishing requires
-# the publish jobs to stay in this top-level workflow.
+# manifests rendered from the Windows archive, the portable package with its
+# manifest and SHA256SUMS.txt. Pushing the tag publishes the GitHub release
+# and, once the tap token exists, updates the Homebrew tap. crates.io and PyPI
+# publish only where the maintainer enabled them (CRATES_IO_PUBLISH and
+# PYPI_PUBLISH repository variables) and approves their environment. WinGet is
+# verified against the published manifests here, but submitted to winget-pkgs
+# by the maintainer. Trusted Publishing requires the publish jobs to stay in
+# this top-level workflow.
 #
 # Re-running a partially published release: use "Re-run failed jobs". The
 # preflight refuses a published release that already has assets, so "Re-run
@@ -291,6 +292,14 @@ jobs:
           name: runtime-host-win32-x64
           path: dist
 
+      # The portable package and its manifest: the archive a player unpacks
+      # themselves, and the list of what it holds.
+      - name: Download the portable package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: portable-win32-x64
+          path: dist
+
       - name: Download VSIX packages
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -425,8 +434,9 @@ jobs:
         run: python -m pip install uv==0.12.17
 
       # The published crates are foch-cli and every workspace crate it builds
-      # from, as foch-dev derives them from `cargo metadata`: foch, foch-annotation,
-      # foch-lsp, foch-runtime, foch-test and foch-plugin-sdk. Multi-package
+      # from, as foch-dev derives them from `cargo metadata`: foch-plugin-sdk,
+      # foch, foch-annotation, foch-lsp, foch-test, foch-runtime and foch-cli,
+      # in the order `release unpublished` prints them. Multi-package
       # publishing is not atomic, so a re-run selects only the crates crates.io
       # lacks at their version. The OIDC token cannot create a crate, so the
       # selection fails before any upload when crates.io has no crate of one
