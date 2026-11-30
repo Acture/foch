@@ -3,8 +3,10 @@ name = "foch-plugin-sdk"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.95"
-license.workspace = true
-readme = "../../apps/foch-cli/README.md"
+# The SDK carries only the ABI contract, so a plugin can build against it
+# without inheriting the license of the engine it plugs into.
+license = "MIT OR Apache-2.0"
+readme = "README.md"
 homepage.workspace = true
 repository.workspace = true
 description = "The Foch native plugin SDK: the host ABI plus the shared services a plugin builds against"
@@ -14,9 +16,9 @@ publish = true
 include = [
 	"/src/**",
 	"/include/**",
-	"/LICENSE",
-	"/LICENSE-MERGIRAF.txt",
-	"/NOTICE.md",
+	"/README.md",
+	"/LICENSE-MIT",
+	"/LICENSE-APACHE",
 ]
 
 [lib]
