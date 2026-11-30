@@ -218,7 +218,7 @@ foch test ./my-mod --out ./test-results --timeout 300
 | [`src/packages/foch`](./src/packages/foch) | `0.0.3` | 核心 Rust 库：EU4 播放集与输入解析、内嵌 CWT 规则引擎、跨 Mod 语义索引、确定性合并内核，以及原生 DLL 插件管理（`foch::plugin`）。 |
 | [`src/packages/foch-runtime`](./src/packages/foch-runtime/README.md) | `0.0.3` | 类型化 EU4 `1.37.5` 数据平面、离线 PE 宿主/插件导出表校验器、钩子序言规划器，以及隔离的进程外游戏运行器（`RuntimeLayer`）。 |
 | [`src/packages/foch-runtime-host`](./src/packages/foch-runtime-host/README.md) | `0.0.3` | 独立的 Windows x64 `cdylib`（`foch_runtime_host.dll` / `foch_runtime.dll`），实现 `VERSION.dll` 代理转发与 Foch 原生插件宿主 ABI。 |
-| [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk) | `0.0.1` | 原生 EU4 插件构建所依赖的 C-ABI 契约（`FochHostApi`、`foch_plugin_get_api`）与共享辅助类型。 |
+| [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk) | `0.0.1` | 原生 EU4 插件构建所依赖的 C-ABI 契约（`FochHostApi`、`foch_plugin_get_api`）与共享辅助类型。唯一采用 `MIT OR Apache-2.0` 的 Foch crate。 |
 | [`src/packages/foch-test`](./src/packages/foch-test) 与 [`foch-annotation`](./src/packages/foch-annotation) | `0.0.3` | 注释注解解析器（`#test`、`#skip`、`#ignore`、`#xfail`、`#mark`、`#parametrize`）、测试局规划器、测试层编译器、离线解释器与日志判定器。 |
 | [`src/packages/foch-lsp`](./src/packages/foch-lsp) 与 [`src/apps/vscode-foch`](./src/apps/vscode-foch) | `0.0.3` / `0.1.0` | 链接进 `foch lsp` 的语言服务器库及其配套 VS Code 扩展。 |
 | [`src/packages/tree-sitter-paradox`](./src/packages/tree-sitter-paradox) | `0.3.0` | 独立版本化的 Paradox Clausewitz 脚本 Tree-sitter 语法包。 |
@@ -304,4 +304,4 @@ bun run --cwd src/apps/vscode-foch smoke
 
 ## 许可证（License）
 
-Foch 自身代码采用 AGPL-3.0-only 许可（[LICENSE](./LICENSE)）。`foch` 核心库以及所有分发的 `foch` 程序还包含改编自 Mergiraf 的代码（GPL-3.0-only，[LICENSE-MERGIRAF.txt](./LICENSE-MERGIRAF.txt)）并内嵌了由 CWTools EU4 配置编译而成的规则包（MIT），因此两者按 `AGPL-3.0-only AND GPL-3.0-only AND MIT` 组合许可分发；`foch-cli` 及其内部库 `foch-annotation`、`foch-lsp`、`foch-runner` 与 `foch-test` 的自身源码为 AGPL-3.0-only。各程序静态链接的第三方 Rust crate 遵循其各自许可证，详见 [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt) 与 [NOTICE.md](./NOTICE.md)。
+Foch 自身代码采用 AGPL-3.0-only 许可（[LICENSE](./LICENSE)）。`foch` 核心库以及所有分发的 `foch` 程序还包含改编自 Mergiraf 的代码（GPL-3.0-only，[LICENSE-MERGIRAF.txt](./LICENSE-MERGIRAF.txt)）并内嵌了由 CWTools EU4 配置编译而成的规则包（MIT），因此两者按 `AGPL-3.0-only AND GPL-3.0-only AND MIT` 组合许可分发；`foch-cli` 及其内部库 `foch-annotation`、`foch-lsp`、`foch-runner` 与 `foch-test` 的自身源码为 AGPL-3.0-only。唯一的例外是原生插件 ABI 契约 [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk/README.md)：它不含任何引擎代码，因此采用 `MIT OR Apache-2.0`；使用它的宿主、CLI 与桌面端仍为 AGPL-3.0-only。各程序静态链接的第三方 Rust crate 遵循其各自许可证，详见 [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt) 与 [NOTICE.md](./NOTICE.md)。
