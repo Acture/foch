@@ -34,6 +34,23 @@ bundle maps the independently built `foch_runtime_host.dll` to the compatible
 distribution name `foch_runtime.dll`, includes license texts and checksums,
 and refuses to overwrite an existing archive. It does not alter CLI wheels.
 
+`portable` packages the Windows x64 player build: the desktop app, the CLI and
+the host DLL in one archive that a player unpacks and runs.
+
+```fish
+cargo build --release --locked -p foch-cli -p foch-runtime-host \
+	-p foch-desktop --features foch-desktop/custom-protocol
+uv run --locked --project src/tools/foch-dev python -m foch_dev portable package --out target/portable
+uv run --locked --project src/tools/foch-dev python -m foch_dev portable check --archive target/portable/foch-<version>-win32-x64-portable.zip
+```
+
+`package` refuses to overwrite an existing archive, and checks the PE images,
+the host's export roles and the version the CLI reports. `check` reads an
+archive back: it verifies the files, their recorded SHA-256 sums and the PE
+roles, then unpacks the CLI and runs the installed-binary checks on it. The
+desktop binary needs the `custom-protocol` feature, or it opens the WebView on
+the development server instead of its own embedded frontend.
+
 For a maintainer-run diagnostic against installed mods:
 
 ```fish
@@ -156,6 +173,8 @@ Module boundaries:
 - `versions`: the release version and its per-channel spellings.
 - `binary`: the installed-binary identity checks every channel shares.
 - `dist`: release wheels and archives, and their uv install smoke.
+- `portable`: the Windows x64 portable archive of the desktop app, the CLI and
+  the DLL host.
 - `winget`: WinGet manifest rendering and schema checks.
 - `release`: the read-only release preflight across every registry, and the
   crates the release job publishes.
