@@ -42,14 +42,20 @@ cargo build --release --locked -p foch-cli -p foch-runtime-host \
 	-p foch-desktop --features foch-desktop/custom-protocol
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable package --out target/portable
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable check --archive target/portable/foch-<version>-win32-x64-portable.zip
+uv run --locked --project src/tools/foch-dev python -m foch_dev portable manifest \
+	--archive target/portable/foch-<version>-win32-x64-portable.zip \
+	--out target/portable/foch-<version>-win32-x64-portable.manifest.txt
 ```
 
 `package` refuses to overwrite an existing archive, and checks the PE images,
 the host's export roles and the version the CLI reports. `check` reads an
 archive back: it verifies the files, their recorded SHA-256 sums and the PE
-roles, then unpacks the CLI and runs the installed-binary checks on it. The
-desktop binary needs the `custom-protocol` feature, or it opens the WebView on
-the development server instead of its own embedded frontend.
+roles, then unpacks the CLI and runs the installed-binary checks on it.
+`manifest` writes the archive's own sum and size, and the sum and size of
+every file it carries, so a release can publish what the package holds next
+to the package. The desktop binary needs the `custom-protocol` feature, or it
+opens the WebView on the development server instead of its own embedded
+frontend.
 
 For a maintainer-run diagnostic against installed mods:
 
@@ -165,7 +171,8 @@ anything; `--allow-new` lists those crates too, for a publish with an API token
 Module boundaries:
 
 - `contracts`: Cargo binary/example, the published crates and their closure, CWT location,
-  desktop dependency/source checks, and the name, repository and license that
+  desktop dependency/source checks, the release checklist and the workflows
+  that must agree on the published set, and the name, repository and license that
   the PyPI, WinGet and crate metadata share.
 - `schema`: the `cwt_schema_id` digest of the vendored and supplementary rules,
   in the build script's directory and file order.

@@ -11,7 +11,10 @@ of its own files.
 refuses to overwrite an existing one. `check` reads an archive back: it
 verifies the PE images, the host's export roles and the recorded sums, then
 unpacks the CLI and runs the installed-binary checks on it, so the portable
-channel reports the same release identity as the others.
+channel reports the same release identity as the others. `manifest` writes the
+manifest of an archive: the sum and the size of the archive itself, and the
+sum and the size of every file it carries, so a release can publish what the
+package holds next to the package.
 
 No DLL is loaded to inspect a PE image; the export roles are read from the
 export directory, as `foch_dev runtime-host` does.
@@ -165,6 +168,21 @@ def read_archive(archive: Path) -> dict[str, bytes]:
 		return {name: bundle.read(name) for name in names}
 
 
+def manifest(archive: Path) -> bytes:
+	"""The manifest of an archive: its own sum and size, and every file it carries."""
+	files = read_archive(archive)
+	lines = [
+		f"# {archive.name}",
+		f"# sha256 {hashlib.sha256(archive.read_bytes()).hexdigest()}",
+		f"# bytes {archive.stat().st_size}",
+	]
+	lines += [
+		f"{hashlib.sha256(data).hexdigest()}  {len(data)}  {name}"
+		for name, data in sorted(files.items())
+	]
+	return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def check_archive(archive: Path, repo: Path) -> None:
 	"""Verify an archive's files, its PE roles and the release identity of its CLI."""
 	files = read_archive(archive)
@@ -227,6 +245,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 	check = commands.add_parser("check", help="Verify a portable archive")
 	check.add_argument("--archive", type=Path, required=True)
 	check.add_argument("--repo", type=Path)
+	manifest = commands.add_parser(
+		"manifest", help="Write the manifest of a portable archive"
+	)
+	manifest.add_argument("--archive", type=Path, required=True)
+	manifest.add_argument("--out", type=Path, required=True, help="Output file")
+	manifest.add_argument("--repo", type=Path)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -239,6 +263,10 @@ def run(args: argparse.Namespace) -> int:
 		version = workspace_version(repo)
 		files = archive_files(repo, desktop, cli, host, version)
 		print(write_archive(files, args.out, version))
+	elif args.portable_command == "manifest":
+		args.out.parent.mkdir(parents=True, exist_ok=True)
+		args.out.write_bytes(manifest(args.archive))
+		print(args.out)
 	else:
 		check_archive(args.archive, repo)
 		print(f"{args.archive.name} verified")
