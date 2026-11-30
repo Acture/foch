@@ -1,5 +1,9 @@
 [package]
 name = "foch-plugin-sdk"
+# crates.io has 0.0.1 under AGPL-3.0-only, and crates.io versions are
+# immutable: shipping this permissively licensed SDK needs a new version, and
+# every plugin's `foch-plugin-sdk = "0.0.1"` requirement widened, because that
+# caret excludes 0.0.2.
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.95"

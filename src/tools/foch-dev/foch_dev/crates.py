@@ -56,6 +56,10 @@ PACKAGE_README: Path = Path("src/apps/foch-cli/README.md")
 # so it does not follow the crates that link the engine's AGPL code.
 SDK_PACKAGE: str = "foch-plugin-sdk"
 SDK_DIR: Path = Path("src/packages/foch-plugin-sdk")
+# The runtime a native plugin builds against carries its own readme too: its
+# crates.io page describes the data plane, not the command line program.
+RUNTIME_PACKAGE: str = "foch-runtime"
+RUNTIME_DIR: Path = Path("src/packages/foch-runtime")
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,11 @@ def crate_layouts(
 				"LICENSE-APACHE": repo_root / SDK_DIR / "LICENSE-APACHE",
 			},
 			frozenset({"LICENSE", "LICENSE-MERGIRAF.txt", "NOTICE.md"}),
+		),
+		RUNTIME_PACKAGE: CrateLayout(
+			frozenset({"src/lib.rs"}),
+			("tests/",),
+			{**copies, "README.md": repo_root / RUNTIME_DIR / "README.md"},
 		),
 	}
 	library: CrateLayout = CrateLayout(frozenset({"src/lib.rs"}), ("tests/",), copies)

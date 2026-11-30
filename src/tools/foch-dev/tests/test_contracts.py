@@ -9,6 +9,7 @@ from foch_dev.contracts import (
 	CargoDependency,
 	CargoPackage,
 	distribution_problems,
+	publish_order,
 	publishable_closure_problems,
 	published_crates,
 	source_violations,
@@ -245,6 +246,22 @@ class PublishableClosureTests(unittest.TestCase):
 		)
 		# Neither a dev-dependency nor the externally released grammar joins it.
 		self.assertEqual(published_crates(packages), PUBLISHED)
+
+	def test_publish_order_puts_a_crate_after_its_dependencies(self) -> None:
+		packages = workspace_packages()
+		# Every crate comes after the workspace crates it depends on, so
+		# crates.io holds a dependency before the crate that needs it.
+		self.assertEqual(
+			publish_order(packages),
+			(
+				"foch",
+				"foch-annotation",
+				"foch-lsp",
+				"foch-test",
+				"foch-runner",
+				"foch-cli",
+			),
+		)
 
 	def test_published_crates_need_foch_cli(self) -> None:
 		packages = [

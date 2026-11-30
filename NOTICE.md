@@ -50,7 +50,7 @@ stay AGPL-3.0-only. The plugins themselves keep their own license.
 adaptation and the CWTools rule pack, which every distributed `foch` program
 combines. The PyPI wheels, the WinGet manifest and the Homebrew formula declare
 that expression, as the `foch` crate does. The own source of the `foch-cli`,
-`foch-annotation`, `foch-lsp`, `foch-runner` and `foch-test` crates is
+`foch-annotation`, `foch-lsp`, `foch-runtime` and `foch-test` crates is
 AGPL-3.0-only; they build against `foch`.
 
 Each program also statically links the Rust crates of its dependency graph,
