@@ -16,6 +16,12 @@ description = "Player-facing desktop application for Foch"
 name = "foch_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# The packaged app serves its own embedded frontend instead of the
+# development server at `devUrl`. Every build that ships to a player needs
+# this feature; without it the app opens the WebView on localhost.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
 
