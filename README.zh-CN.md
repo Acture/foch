@@ -213,14 +213,14 @@ foch test ./my-mod --out ./test-results --timeout 300
 
 | 软件包 / 目录 | 版本 | 职责 |
 | --- | --- | --- |
-| [`src/apps/foch-cli`](./src/apps/foch-cli/README.md) | `0.0.2` | `foch` 命令行程序、三标签页中英双语终端界面（`启动与插件`、`合并审阅`、`网络与设置`）、交互式冲突审阅器，以及仅用于测试的合并质量验收套件。 |
-| [`src/apps/foch-desktop`](./src/apps/foch-desktop/README.md) | `0.0.2` | 直接链接 `foch` 与 `foch-runtime` 的 Tauri + React 四标签页中英双语桌面应用（`启动与运行`、`插件`、`合并与冲突`、`设置`），提供原生插件管理、Schema 驱动的 `[config.*]` 参数控件、隔离的 EU4 启动、合并审阅与空文件夹导出。 |
-| [`src/packages/foch`](./src/packages/foch) | `0.0.2` | 核心 Rust 库：EU4 播放集与输入解析、内嵌 CWT 规则引擎、跨 Mod 语义索引、确定性合并内核，以及原生 DLL 插件管理（`foch::plugin`）。 |
-| [`src/packages/foch-runtime`](./src/packages/foch-runtime/README.md) | `0.0.2` | 类型化 EU4 `1.37.5` 数据平面、离线 PE 宿主/插件导出表校验器、钩子序言规划器，以及隔离的进程外游戏运行器（`RuntimeLayer`）。 |
-| [`src/packages/foch-runtime-host`](./src/packages/foch-runtime-host/README.md) | `0.0.2` | 独立的 Windows x64 `cdylib`（`foch_runtime_host.dll` / `foch_runtime.dll`），实现 `VERSION.dll` 代理转发与 Foch 原生插件宿主 ABI。 |
+| [`src/apps/foch-cli`](./src/apps/foch-cli/README.md) | `0.0.3` | `foch` 命令行程序、三标签页中英双语终端界面（`启动与插件`、`合并审阅`、`网络与设置`）、交互式冲突审阅器，以及仅用于测试的合并质量验收套件。 |
+| [`src/apps/foch-desktop`](./src/apps/foch-desktop/README.md) | `0.0.3` | 直接链接 `foch` 与 `foch-runtime` 的 Tauri + React 四标签页中英双语桌面应用（`启动与运行`、`插件`、`合并与冲突`、`设置`），提供原生插件管理、Schema 驱动的 `[config.*]` 参数控件、隔离的 EU4 启动、合并审阅与空文件夹导出。 |
+| [`src/packages/foch`](./src/packages/foch) | `0.0.3` | 核心 Rust 库：EU4 播放集与输入解析、内嵌 CWT 规则引擎、跨 Mod 语义索引、确定性合并内核，以及原生 DLL 插件管理（`foch::plugin`）。 |
+| [`src/packages/foch-runtime`](./src/packages/foch-runtime/README.md) | `0.0.3` | 类型化 EU4 `1.37.5` 数据平面、离线 PE 宿主/插件导出表校验器、钩子序言规划器，以及隔离的进程外游戏运行器（`RuntimeLayer`）。 |
+| [`src/packages/foch-runtime-host`](./src/packages/foch-runtime-host/README.md) | `0.0.3` | 独立的 Windows x64 `cdylib`（`foch_runtime_host.dll` / `foch_runtime.dll`），实现 `VERSION.dll` 代理转发与 Foch 原生插件宿主 ABI。 |
 | [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk) | `0.0.1` | 原生 EU4 插件构建所依赖的 C-ABI 契约（`FochHostApi`、`foch_plugin_get_api`）与共享辅助类型。 |
-| [`src/packages/foch-test`](./src/packages/foch-test) 与 [`foch-annotation`](./src/packages/foch-annotation) | `0.0.2` | 注释注解解析器（`#test`、`#skip`、`#ignore`、`#xfail`、`#mark`、`#parametrize`）、测试局规划器、测试层编译器、离线解释器与日志判定器。 |
-| [`src/packages/foch-lsp`](./src/packages/foch-lsp) 与 [`src/apps/vscode-foch`](./src/apps/vscode-foch) | `0.0.2` / `0.1.0` | 链接进 `foch lsp` 的语言服务器库及其配套 VS Code 扩展。 |
+| [`src/packages/foch-test`](./src/packages/foch-test) 与 [`foch-annotation`](./src/packages/foch-annotation) | `0.0.3` | 注释注解解析器（`#test`、`#skip`、`#ignore`、`#xfail`、`#mark`、`#parametrize`）、测试局规划器、测试层编译器、离线解释器与日志判定器。 |
+| [`src/packages/foch-lsp`](./src/packages/foch-lsp) 与 [`src/apps/vscode-foch`](./src/apps/vscode-foch) | `0.0.3` / `0.1.0` | 链接进 `foch lsp` 的语言服务器库及其配套 VS Code 扩展。 |
 | [`src/packages/tree-sitter-paradox`](./src/packages/tree-sitter-paradox) | `0.3.0` | 独立版本化的 Paradox Clausewitz 脚本 Tree-sitter 语法包。 |
 | [`src/tools/eu4-analysis`](./src/tools/eu4-analysis/README.md) 与 [`src/tools/foch-dev`](./src/tools/foch-dev/README.md) | 内部工具 | 离线 PE Token 表与 Ghidra EU4 可执行文件分析工具（`eu4-analysis`）与仓库维护/打包校验工具（`foch-dev`）。 |
 
