@@ -17,7 +17,7 @@ name = "foch_runtime_host"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-foch-runtime = { path = "../foch-runtime", version = "=0.0.2", default-features = false }
+foch-runtime = { path = "../foch-runtime", version = "=0.0.3", default-features = false }
 foch-plugin-sdk = { path = "../foch-plugin-sdk", version = "=0.0.1" }
 serde_json.workspace = true
 sha2.workspace = true
