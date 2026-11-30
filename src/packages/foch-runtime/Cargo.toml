@@ -35,7 +35,7 @@ runner = ["dep:foch", "dep:foch-test"]
 test-support = []
 
 [dependencies]
-foch-plugin-sdk = { path = "../foch-plugin-sdk", version = "=0.0.1" }
+foch-plugin-sdk.workspace = true
 foch = { workspace = true, optional = true }
 foch-test = { workspace = true, optional = true }
 serde.workspace = true
