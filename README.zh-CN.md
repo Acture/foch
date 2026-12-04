@@ -1,4 +1,4 @@
-![Foch — Safe EU4 Modding Runtime & Playset Merger](docs/assets/foch-hero.png)
+![Foch — 隔离插件运行层与 EU4 语义 Mod 工具链](docs/assets/foch-social-preview-1280x640.png)
 
 # Foch
 
