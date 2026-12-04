@@ -2523,7 +2523,7 @@ max = 2
 				app.store_root.as_ref().unwrap(),
 				app.selections_path.as_ref().unwrap(),
 				&[foch::plugin::DeclaredModPlugin {
-					plugin_id: "dev.foch.eu4-dynamic-trade-blackhole".into(),
+					plugin_id: "Acture/eu4-dynamic-trade-blackhole".into(),
 					repo: Some("Acture/eu4-dynamic-trade-blackhole".into()),
 					game: "eu4".into(),
 					game_versions: None,
@@ -2539,7 +2539,7 @@ max = 2
 		let shown = rendered(&app);
 		assert!(
 			shown.contains(
-				"Mod \"Dynamic Trade\" recommends plugin dev.foch.eu4-dynamic-trade-blackhole"
+				"Mod \"Dynamic Trade\" recommends plugin Acture/eu4-dynamic-trade-blackhole"
 			),
 			"{shown}"
 		);

@@ -575,12 +575,12 @@ default = "alpha"
 		fs::create_dir(&store).unwrap();
 		let selections = temp.path().join("selections.toml");
 		let declared = vec![DeclaredModPlugin {
-			plugin_id: "dev.foch.eu4-dynamic-trade-blackhole".into(),
+			plugin_id: "Acture/eu4-dynamic-trade-blackhole".into(),
 			repo: Some("Acture/eu4-dynamic-trade-blackhole".into()),
 			game: "eu4".into(),
 			game_versions: Some("=1.37.5".into()),
 			required: true,
-			min_version: Some("0.1.0".into()),
+			min_version: Some("0.0.1".into()),
 			sha256: None,
 			source_mods: vec!["Dynamic Trade".into()],
 		}];
@@ -594,7 +594,7 @@ default = "alpha"
 		let companion = overview
 			.plugins
 			.iter()
-			.find(|plugin| plugin.id == "dev.foch.eu4-dynamic-trade-blackhole")
+			.find(|plugin| plugin.id == "Acture/eu4-dynamic-trade-blackhole")
 			.expect("declared plugin");
 		assert_eq!(companion.badge, PluginBadge::NotInstalled);
 		assert_eq!(
