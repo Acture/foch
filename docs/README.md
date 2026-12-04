@@ -13,6 +13,7 @@ contracts live here. Linear owns active work and dependencies.
 - [Offline test layer](foch-offline-tests.md) — the no-game interpreted layer, its decompilation-pinned semantics catalog and its refusal discipline.
 - [Pre-launch diagnostics](prelaunch-diagnostics.md) — what a mod's files say about their encoding, their localisation entries and their decision containers before the game reads them.
 - [DLL plugin launch](../src/packages/foch-runtime/README.md) — Windows x64 packages, isolated deployment and actual status.
+- [Gameplay plugins](plugins.md) — the separate gameplay plugins built on that runtime, with their plugin IDs, install commands and verified status.
 - [Known issues](known-issues.md) — public limitations.
 
 ## Contributors
