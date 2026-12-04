@@ -88,9 +88,7 @@ Foch 在 [`registry.toml`](./src/packages/foch/src/plugin/registry.toml) 中内�
 
 除兼容传统上游 DLL 外，Foch 还提供带 ABI 校验的原生插件 SDK（[`foch-plugin-sdk`](./src/packages/foch-plugin-sdk)）、类型化 EU4 `1.37.5` 数据平面（[`foch-runtime`](./src/packages/foch-runtime/README.md)）以及独立的 Windows x64 `VERSION.dll` 代理宿主（[`foch-runtime-host`](./src/packages/foch-runtime-host/README.md)）：
 
-- **动态贸易黑洞（Dynamic Trade Blackhole）**（[`plugins/eu4-dynamic-trade-blackhole`](./plugins/eu4-dynamic-trade-blackhole/README.md) / `Acture/eu4-dynamic-trade-blackhole`）：在每月经济结算钩子中让 EU4 贸易拓扑动态演化——贸易路线随财富梯度自动关停与重开，高购买力节点自然涌现为“贸易黑洞”，并为中转节点与产地节点发放过路费（transit fee）与产地分成（source bounty），且完全不修改 `common/tradenodes`（与各类贸易 Mod 零冲突）。
-- **独立原生玩法插件**（如 **Tribute Adjust** 朝贡调整、**Bilateral Peace** 双边和平等）：可直接通过 `foch plugin install <owner/repo>` 从 GitHub Release 安装，或用 `foch plugin import <DIR>` 导入本地解压包。
-- **定向协定（Directed Pacts）**（[`plugins/eu4-directed-pacts`](./plugins/eu4-directed-pacts/README.md)）：仓库内建的定向攻防协定领域库与只读战争名册探测夹具（`dev.foch.directed-pacts.roster-probe`）；由于原生参战桥接与存档绑定尚未接通，其常规玩法 DLL 当前默认拒绝激活（`reason 201`）。
+基于该运行层构建的玩法插件均以独立产品发布，拥有各自的仓库、发行版与创意工坊物品；当前清单、安装命令与真实状态见 [`docs/plugins.md`](./docs/plugins.md)。
 
 > [!NOTE]
 > **Windows 宿主 DLL 说明：** 执行 `foch plugin launch`（及 `foch test --with-plugins`）需要 `foch.exe` 同目录下存在 Windows x64 宿主 DLL（源码编译产物为 `foch_runtime_host.dll`，可选 Windows 宿主包解压后为 `foch_runtime.dll`），或通过 `--host-dll <DLL>` 显式指定。宿主编译与校验命令见 [`src/packages/foch-runtime-host/README.md`](./src/packages/foch-runtime-host/README.md)。
@@ -243,7 +241,7 @@ Foch 严格区分“已验证的能力”与“尚未建立的保证”，绝不
    - 导出只把一次已完成的分析写入新建或空文件夹；目标目录非空，或路径与源 Mod / 游戏目录重叠时会被拒绝且不改动原文件。逐单元交互式冲突解决、覆盖非空输出目录，以及持久化交互式 `MergeSession` API 仍属后续计划。此外 `foch-desktop` 尚未随常规 CLI 发行渠道分发二进制包（当前需从源码运行），且原生启动 EU4 需要 Windows x64（`win32-x64`）与 `foch-runtime-host`。
 4. **可选的 Windows 插件宿主（`foch-runtime-host`）与插件验证边界：**
    - 常规 CLI 安装渠道仅安装 `foch`，默认不附带 `foch_runtime.dll`。在 Windows x64 上运行 `foch plugin launch` 或 `foch test --with-plugins` 时，需从源码编译 `foch-runtime-host` 或将可选的 `foch-runtime-host-VERSION-win32-x64.zip` 解压至 `foch.exe` 同目录。
-   - 宿主成功加载 DLL 或通过离线 PE 导出表检查，并不自动证明插件在游戏内的玩法逻辑无误；每个插件会独立汇报 `active`、`refused` 或 `failed` 状态。其中 `eu4-dynamic-trade-blackhole` 已通过真实游戏 800 天端到端会话验证，而 `eu4-directed-pacts` 目前默认拒绝常规玩法激活（`reason 201`），仅提供离线协定库与只读战争名册探测夹具。
+   - 宿主成功加载 DLL 或通过离线 PE 导出表检查，并不自动证明插件在游戏内的玩法逻辑无误；每个插件会独立汇报 `active`、`refused` 或 `failed` 状态。各插件已验证与被拒绝的具体状态见 [`docs/plugins.md`](./docs/plugins.md)。
 5. **已知 Alpha 限制：**
    - `0.0.2` 发行版包含 `rustls 0.23.40`，涉及中等严重度安全通告 [`GHSA-2mjx-qc3c-rqvc`](https://github.com/rustls/rustls/security/advisories/GHSA-2mjx-qc3c-rqvc)（仅影响网络操作，离线检查与合并流程不使用 TLS）。
    - 关于 windows-1252 双字节汉化转义字节保留、仅大小写不同的路径冲突、大型全盘转换 Mod（`replace_path`）冷启动耗时以及 Windows 终端 TUI 的注意事项，请参阅 [`docs/known-issues.md`](./docs/known-issues.md)。
