@@ -939,7 +939,7 @@ fn companion_plugins_do_not_interfere_with_offline_tests() {
 		"name=\"Companion Mod\"\nsupported_version=\"1.37.*\"\n",
 	)
 	.unwrap();
-	let manifest = "[[plugins]]\nid = \"dev.foch.eu4-dynamic-trade-blackhole\"\nrepo = \"Acture/eu4-dynamic-trade-blackhole\"\ngame_versions = \"=1.37.5\"\nrequired = true\nmin_version = \"0.1.0\"\n[[plugins]]\nid = \"dev.foch.sample\"\nrepo = \"Acture/sample\"\nrequired = false\n";
+	let manifest = "[[plugins]]\nid = \"Acture/eu4-dynamic-trade-blackhole\"\nrepo = \"Acture/eu4-dynamic-trade-blackhole\"\ngame_versions = \"=1.37.5\"\nrequired = true\nmin_version = \"0.0.1\"\n[[plugins]]\nid = \"dev.foch.sample\"\nrepo = \"Acture/sample\"\nrequired = false\n";
 	fs::write(root.join("foch.toml"), manifest).unwrap();
 	fs::write(
 		root.join("events/companion.txt"),

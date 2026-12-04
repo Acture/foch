@@ -131,20 +131,22 @@ the `foch.toml` schema, a mod directory can ship a `foch.toml` containing only
 
 ```toml
 [[plugins]]
-id = "dev.foch.eu4-dynamic-trade-blackhole"
+id = "Acture/eu4-dynamic-trade-blackhole"
 repo = "Acture/eu4-dynamic-trade-blackhole"
 game = "eu4"
 game_versions = "=1.37.5"
 required = true
-min_version = "0.1.0"
-sha256 = "abababababababababababababababababababababababababababababababab"
+min_version = "0.0.1"
 ```
+
+`sha256` is optional and should be taken from the release asset rather than
+hand-written, so the example above leaves it out.
 
 ### `[[plugins]]` field reference
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `id` | string | *(required)* | Unique plugin identifier (for example, `"dev.foch.eu4-dynamic-trade-blackhole"`). |
+| `id` | string | *(required)* | Unique plugin identifier (for example, `"Acture/eu4-dynamic-trade-blackhole"`). |
 | `repo` | string | omitted | Optional GitHub `owner/repo` release source used to install the plugin when it is not already in the local store. |
 | `game` | string | `"eu4"` | Target game identifier. |
 | `game_versions` | string | omitted | Optional game version requirement string (for example, `"=1.37.5"`). |

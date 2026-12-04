@@ -1281,7 +1281,7 @@ fn check_and_inspect_a_companion_mod_with_plugins_only_foch_toml() {
 	.expect("write event");
 	fs::write(
 		root.join("foch.toml"),
-		"[[plugins]]\nid = \"dev.foch.eu4-dynamic-trade-blackhole\"\nrepo = \"Acture/eu4-dynamic-trade-blackhole\"\ngame_versions = \"=1.37.5\"\nrequired = true\nmin_version = \"0.1.0\"\n",
+		"[[plugins]]\nid = \"Acture/eu4-dynamic-trade-blackhole\"\nrepo = \"Acture/eu4-dynamic-trade-blackhole\"\ngame_versions = \"=1.37.5\"\nrequired = true\nmin_version = \"0.0.1\"\n",
 	)
 	.expect("write plugin declaration");
 
