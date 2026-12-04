@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <title>Foch — GitHub social preview</title>
+  <desc>Minimal editorial cover: one amber brand square, the Europa Universalis IV kicker, the Foch wordmark, one accurate description line, and a repository footer. No cards, no terminal strip, no nested shapes, no gameplay names.</desc>
+  <rect width="1280" height="640" fill="#11151D"/>
+
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <!-- brand dot + kicker -->
+    <rect x="96" y="162" width="18" height="18" fill="#E8A33D"/>
+    <text x="132" y="179" font-size="20" font-weight="600" letter-spacing="6" fill="#E8A33D">EUROPA UNIVERSALIS IV</text>
+
+    <!-- wordmark -->
+    <text x="92" y="346" font-size="168" font-weight="700" fill="#F2F4F8">Foch</text>
+
+    <!-- one-line description -->
+    <text x="96" y="420" font-size="28" fill="#A8B1BF">Isolated plugin runtime and semantic mod toolchain for EU4.</text>
+
+    <!-- footer -->
+    <text x="96" y="556" font-size="20" fill="#737D8C">github.com/Acture/foch · Alpha · EU4 1.37.5 · Windows / Linux / macOS</text>
+  </g>
+</svg>

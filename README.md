@@ -1,4 +1,4 @@
-![Foch — Safe EU4 Modding Runtime & Playset Merger](docs/assets/foch-hero.png)
+![Foch — Isolated plugin runtime and semantic mod toolchain for EU4](docs/assets/foch-social-preview-1280x640.png)
 
 # Foch
 
