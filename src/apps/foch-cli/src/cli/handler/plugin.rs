@@ -558,10 +558,11 @@ fn plan_launch(args: &PluginPlanArgs, config: &Config) -> HandlerResult {
 	let (_, selections) = load_selections()?;
 	let chosen = selections.for_playset(&args.playset);
 	let selections = chosen.to_selections();
-	let resolution = match plugin::deployment::resolve(&game, &store_root, &selections) {
+	let host_abi = foch_runtime::plan::SUPPORTED_ABI_MAJORS;
+	let resolution = match plugin::deployment::resolve(&game, host_abi, &store_root, &selections) {
 		Ok(deployment) => deployment.resolution().clone(),
 		Err(reason) => {
-			let mut resolution = plugin::plan(&game, &catalog, &selections);
+			let mut resolution = plugin::plan(&game, host_abi, &catalog, &selections);
 			resolution.errors.push(planner::Diagnostic::Incompatible {
 				id: "deployment".into(),
 				reason,
@@ -649,7 +650,12 @@ pub(crate) fn launch_plugins(
 	let (_, selections) = load_selections()?;
 	let selected = selections.for_playset(&args.plan.playset).to_selections();
 	let store_root = plugin::paths::checked_store_root(&data_root())?;
-	let deployment = plugin::deployment::resolve(&game, &store_root, &selected)?;
+	let deployment = plugin::deployment::resolve(
+		&game,
+		foch_runtime::plan::SUPPORTED_ABI_MAJORS,
+		&store_root,
+		&selected,
+	)?;
 	let executable = std::env::current_exe()?;
 	let host = foch_runtime::host::resolve(
 		executable
@@ -761,8 +767,9 @@ fn write_host_dll(directory: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 fn show_status(args: &PluginStatusArgs) -> HandlerResult {
-	let plan = plugin::deployment::read_plan(&args.run_dir)?;
-	let states = plugin::deployment::states(&plan, &args.run_dir)?;
+	let host_abi = foch_runtime::plan::SUPPORTED_ABI_MAJORS;
+	let plan = plugin::deployment::read_plan(&args.run_dir, host_abi)?;
+	let states = plugin::deployment::states(&plan, &args.run_dir, host_abi)?;
 	match args.format {
 		CheckOutputFormat::Json => print_json(&json!({"run_id":plan.run_id,"plugins":states}))?,
 		CheckOutputFormat::Text => {

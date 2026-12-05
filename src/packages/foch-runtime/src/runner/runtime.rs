@@ -772,6 +772,7 @@ mod tests {
 					version: "1.37.5".parse().unwrap(),
 					platform: plugin::WINDOWS_X64.into(),
 				},
+				crate::plan::SUPPORTED_ABI_MAJORS,
 				store.path(),
 				&[plugin::Selection {
 					id: "fixture".into(),
@@ -940,6 +941,7 @@ mod tests {
 		};
 		let deployment = plugin::deployment::resolve(
 			&game,
+			crate::plan::SUPPORTED_ABI_MAJORS,
 			&store,
 			&[plugin::Selection {
 				id: "fixture".into(),
@@ -1089,5 +1091,107 @@ mod tests {
 			fs::read_to_string(source.path().join("foch-runtime")).unwrap(),
 			"fixture marker"
 		);
+	}
+
+	// Host wire plans use Windows paths.
+	#[cfg(windows)]
+	#[test]
+	fn staged_native_abi_comes_from_the_host_and_its_parser_still_checks_it() {
+		use foch::plugin::{self, store::ArchiveEntry};
+		let source = tempfile::tempdir().unwrap();
+		let output = tempfile::tempdir().unwrap();
+		let store = output.path().join("store");
+		let supported = crate::plan::SUPPORTED_ABI_MAJORS;
+		let unsupported = supported.iter().max().unwrap() + 1;
+		let mut dll = vec![0; 0x80];
+		dll[..2].copy_from_slice(b"MZ");
+		dll[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+		dll[0x40..0x44].copy_from_slice(b"PE\0\0");
+		dll[0x44..0x46].copy_from_slice(&plugin::store::MACHINE_AMD64.to_le_bytes());
+		for (id, kind, abi) in [
+			("compatible", "native", Some(foch_plugin_sdk::ABI_MAJOR)),
+			("incompatible", "native", Some(unsupported)),
+			("legacy", "legacy", None),
+		] {
+			let abi = abi
+				.map(|abi| format!("abi_major={abi}\n"))
+				.unwrap_or_default();
+			let manifest = plugin::Manifest::parse(&format!("schema=1\n[plugin]\nid=\"{id}\"\nname=\"{id}\"\nversion=\"1.0.0\"\n[target]\ngame=\"eu4\"\nplatform=\"windows-x86_64\"\ngame_versions=\"*\"\n{abi}[entry]\nkind=\"{kind}\"\nphase=\"entry\"\npath=\"{id}.dll\"")).unwrap();
+			let package = plugin::store::adapt(
+				manifest,
+				vec![ArchiveEntry {
+					path: format!("{id}.dll"),
+					data: dll.clone(),
+				}],
+			)
+			.unwrap();
+			plugin::install(&store, &package).unwrap();
+		}
+		let game = plugin::GameIdentity {
+			game: "eu4".into(),
+			version: "1.37.5".parse().unwrap(),
+			platform: plugin::WINDOWS_X64.into(),
+		};
+		let select = |ids: &[&str]| -> Vec<plugin::Selection> {
+			ids.iter()
+				.map(|id| plugin::Selection {
+					id: (*id).into(),
+					version: "1.0.0".parse().unwrap(),
+					enabled: true,
+					config: serde_json::json!({}),
+				})
+				.collect()
+		};
+		let staged_plan = |deployment: &plugin::deployment::Deployment, run_id: &str| {
+			let layer =
+				RuntimeLayer::prepare(source.path(), &output.path().join("rt"), run_id).unwrap();
+			deployment
+				.stage(
+					&layer.directory,
+					&output.path().join("data"),
+					run_id,
+					source.path(),
+				)
+				.unwrap();
+			fs::read_to_string(layer.directory.join("foch-host/plan.json")).unwrap()
+		};
+
+		// The host's own major plans and stages next to a legacy plugin.
+		let deployment = plugin::deployment::resolve(
+			&game,
+			supported,
+			&store,
+			&select(&["compatible", "legacy"]),
+		)
+		.unwrap();
+		let parsed = crate::plan::parse(&staged_plan(&deployment, "abi-compatible")).unwrap();
+		let majors: Vec<_> = parsed
+			.plugins
+			.iter()
+			.map(|plugin| (plugin.id.as_str(), plugin.abi_major))
+			.collect();
+		assert_eq!(
+			majors,
+			[
+				("compatible", Some(foch_plugin_sdk::ABI_MAJOR)),
+				("legacy", None)
+			]
+		);
+
+		// Any other major is refused before anything is staged.
+		let Err(refused) =
+			plugin::deployment::resolve(&game, supported, &store, &select(&["incompatible"]))
+		else {
+			panic!("resolved a native ABI the host does not load");
+		};
+		assert!(refused.contains("UnsupportedAbi"), "{refused}");
+
+		// Told that its host loads that major, management stages the plan; the
+		// host's own parser still refuses it before any plugin loads.
+		let overridden =
+			plugin::deployment::resolve(&game, &[unsupported], &store, &select(&["incompatible"]))
+				.unwrap();
+		let error = crate::plan::parse(&staged_plan(&overridden, "abi-overridden")).unwrap_err();
+		assert!(error.contains("native ABI major"), "{error}");
 	}
 }

@@ -19,7 +19,7 @@ One tag and its source release to every channel:
 - crates.io: `foch-cli` and every workspace crate it builds from, `foch`,
   `foch-annotation`, `foch-lsp`, `foch-runtime`, `foch-test` and
   `foch-plugin-sdk` (`python -m foch_dev check` derives and enforces the
-  set). They are published in dependency order: `foch-plugin-sdk`, `foch`,
+  set). They are published in dependency order: `foch`, `foch-plugin-sdk`,
   `foch-annotation`, `foch-lsp`, `foch-test`, `foch-runtime`, `foch-cli`;
 - PyPI: the `foch` wheels;
 - WinGet: `Acture.Foch`, by pull request to `microsoft/winget-pkgs`;
@@ -121,7 +121,7 @@ carry no EU4 base data; users build it from their own game installation.
     `uv run --locked --project src/tools/foch-dev python -m foch_dev release preflight --tag vX.Y.Z`
     (with `GITHUB_TOKEN` exported). Then, from a clean checkout of that commit
     with both build submodules, run
-    `cargo publish --dry-run --locked --allow-dirty -p foch-plugin-sdk -p foch -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
+    `cargo publish --dry-run --locked --allow-dirty -p foch -p foch-plugin-sdk -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
     It needs no token and builds the crates against the crates.io grammar, as
     the real publish does; `crate-smoke` packages the grammar locally instead.
     The crates belong in one command: cargo stages them in a temporary
@@ -136,8 +136,9 @@ carry no EU4 base data; users build it from their own game installation.
     were not yet committed into git"). A checkout of the tag with the
     submodule initialized carries nothing else uncommitted.
     `foch-plugin-sdk` is part of the release: its version tracks the
-    workspace, so the release publishes it first, and the dry run stages it
-    before the crates that depend on it.
+    workspace, so the release publishes it too, and the dry run stages it
+    before `foch-runtime`, the published crate that depends on it. The `foch`
+    library does not depend on the SDK.
 14. ☐ Tag and push: `git tag -a vX.Y.Z -m "Foch X.Y.Z"`, then
     `git push origin vX.Y.Z`.
 15. ☐ Watch `release.yml`: the preflight, then `dist.yml` (wheels and archives
@@ -172,7 +173,7 @@ carry no EU4 base data; users build it from their own game installation.
       the crates
       `uv run --locked --project src/tools/foch-dev python -m foch_dev release unpublished --allow-new`
       prints, one crate per command, in that order:
-      `cargo publish --locked --allow-dirty -p foch-plugin-sdk`, then `-p foch`,
+      `cargo publish --locked --allow-dirty -p foch`, then `-p foch-plugin-sdk`,
       then `-p foch-annotation`, then `-p foch-lsp`, then `-p foch-test`, then
       `-p foch-runtime`, then `-p foch-cli`. That order is the dependency
       order: a crate comes
