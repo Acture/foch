@@ -39,7 +39,7 @@ the host DLL in one archive that a player unpacks and runs.
 
 ```fish
 cargo build --release --locked -p foch-cli -p foch-runtime-host \
-	-p foch-desktop --features foch-desktop/custom-protocol
+	-p foch-desktop --features tauri/custom-protocol
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable package --out target/portable
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable check --archive target/portable/foch-<version>-win32-x64-portable.zip
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable manifest \
@@ -53,8 +53,8 @@ archive back: it verifies the files, their recorded SHA-256 sums and the PE
 roles, then unpacks the CLI and runs the installed-binary checks on it.
 `manifest` writes the archive's own sum and size, and the sum and size of
 every file it carries, so a release can publish what the package holds next
-to the package. The desktop binary needs the `custom-protocol` feature, or it
-opens the WebView on the development server instead of its own embedded
+to the package. The desktop binary needs Tauri's `custom-protocol` feature, or
+it opens the WebView on the development server instead of its own embedded
 frontend.
 
 For a maintainer-run diagnostic against installed mods:

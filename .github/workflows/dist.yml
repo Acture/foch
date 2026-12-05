@@ -417,8 +417,10 @@ jobs:
       - name: Build the desktop frontend
         run: bun run --cwd src/apps/foch-desktop build
 
+      # tauri/custom-protocol makes the desktop app serve that embedded
+      # frontend instead of the development server.
       - name: Build the release binaries
-        run: cargo build --release --locked -p foch-cli -p foch-runtime-host -p foch-desktop --features foch-desktop/custom-protocol
+        run: cargo build --release --locked -p foch-cli -p foch-runtime-host -p foch-desktop --features tauri/custom-protocol
 
       - name: Package the portable archive
         run: uv run --locked --no-dev --project src/tools/foch-dev python -m foch_dev portable package --out release
