@@ -28,13 +28,29 @@ foch binaries embed a rule pack compiled from the CWTools EU4 config:
 - upstream license: MIT, Copyright (c) 2018 tboby; the full text is `LICENSE`
   in that directory
 
+## The plugin SDK
+
+`foch-plugin-sdk` is the one Foch crate under a permissive license: it is
+`MIT OR Apache-2.0`, with the texts in
+`src/packages/foch-plugin-sdk/LICENSE-MIT` and `LICENSE-APACHE`. It carries the
+native plugin ABI contract only: the `FochHostApi` and `FochPluginApi` tables,
+the status and string types, and the C header that defines them. It contains
+no engine, host or CLI code, and none of its own source carries GPL or AGPL
+text.
+
+The boundary between a plugin and Foch is a C ABI across a dynamic loading
+boundary: the host calls into the plugin through function pointers and no
+source is shared. That is why the SDK can be permissively licensed without
+changing the license of the host, the CLI or the desktop application, which
+stay AGPL-3.0-only. The plugins themselves keep their own license.
+
 ## Binary distributions
 
 `AGPL-3.0-only AND GPL-3.0-only AND MIT` covers Foch's own code, the Mergiraf
 adaptation and the CWTools rule pack, which every distributed `foch` program
 combines. The PyPI wheels, the WinGet manifest and the Homebrew formula declare
 that expression, as the `foch` crate does. The own source of the `foch-cli`,
-`foch-annotation`, `foch-lsp`, `foch-runner` and `foch-test` crates is
+`foch-annotation`, `foch-lsp`, `foch-runtime` and `foch-test` crates is
 AGPL-3.0-only; they build against `foch`.
 
 Each program also statically links the Rust crates of its dependency graph,

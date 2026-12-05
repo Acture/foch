@@ -7,7 +7,17 @@ import logging
 import subprocess
 from pathlib import Path
 
-from . import compare, crates, dist, release, runtime_host, smoke, versions, winget
+from . import (
+	compare,
+	crates,
+	dist,
+	portable,
+	release,
+	runtime_host,
+	smoke,
+	versions,
+	winget,
+)
 from .contracts import verify_repository
 from .repository import find_repository
 from .schema import cwt_snapshot_hash, repository_schema_hash
@@ -56,6 +66,11 @@ def main(argv: list[str] | None = None) -> int:
 			"winget", help="Render and check the WinGet manifests for Acture.Foch"
 		)
 	)
+	portable.add_arguments(
+		commands.add_parser(
+			"portable", help="Package and verify the Windows x64 portable build"
+		)
+	)
 	release.add_arguments(
 		commands.add_parser(
 			"release",
@@ -88,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
 			return runtime_host.run(args)
 		if args.command == "winget":
 			return winget.run(args)
+		if args.command == "portable":
+			return portable.run(args)
 		if args.command == "release":
 			return release.run(args)
 		if args.command == "smoke":

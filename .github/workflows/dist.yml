@@ -13,6 +13,10 @@
 # release.yml calls this workflow from the tag's own run, so github.sha is the
 # tagged commit, and passes its version. Pull
 # requests and pushes that touch a packaging input run it on their own commit.
+#
+# The portable job builds the Windows x64 portable archive (`foch_dev portable
+# package`), the archive the release publishes for players who unpack it
+# themselves.
 name: dist
 
 on:
@@ -356,6 +360,82 @@ jobs:
         with:
           name: runtime-host-win32-x64
           path: release/foch-runtime-host-*-win32-x64.zip
+          if-no-files-found: error
+
+  portable:
+    name: Portable package (win32-x64)
+    needs: metadata
+    # release.yml passes the version; the pull request and push triggers leave
+    # it empty. A release build of the desktop app costs more than the other
+    # jobs, so only the release path builds the portable package.
+    if: inputs.version != ''
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      FOCH_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Initialize public build submodules
+        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        run: python -m pip install uv==0.12.17
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      # The desktop app embeds its own frontend, so the bundle has to exist
+      # before cargo builds the app.
+      - name: Build the desktop frontend
+        run: bun run --cwd src/apps/foch-desktop build
+
+      # tauri/custom-protocol makes the desktop app serve that embedded
+      # frontend instead of the development server.
+      - name: Build the release binaries
+        run: cargo build --release --locked -p foch-cli -p foch-runtime-host -p foch-desktop --features tauri/custom-protocol
+
+      - name: Package the portable archive
+        run: uv run --locked --no-dev --project src/tools/foch-dev python -m foch_dev portable package --out release
+
+      - name: Verify the portable archive
+        run: uv run --locked --no-dev --project src/tools/foch-dev python -m foch_dev portable check --archive "release/foch-$FOCH_VERSION-win32-x64-portable.zip"
+
+      - name: Write the portable manifest
+        run: uv run --locked --no-dev --project src/tools/foch-dev python -m foch_dev portable manifest --archive "release/foch-$FOCH_VERSION-win32-x64-portable.zip" --out "release/foch-$FOCH_VERSION-win32-x64-portable.manifest.txt"
+
+      - name: Upload the portable package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: portable-win32-x64
+          path: release/*
           if-no-files-found: error
 
   third-party-licenses:

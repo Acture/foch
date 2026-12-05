@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import subprocess
 import tomllib
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
+
+import yaml
 
 from .dist import DISTRIBUTION
 from .schema import SCHEMA_DIR, SUPPLEMENT_DIR
@@ -80,6 +83,11 @@ BUILD_SCHEMA_INPUTS: dict[str, Path] = {
 that input."""
 FOCH_DEV_PYPROJECT: Path = Path("src/tools/foch-dev/pyproject.toml")
 LIBRARY_MANIFEST: Path = Path("src/packages/foch/Cargo.toml")
+RELEASE_CHECKLIST: Path = Path("docs/RELEASE_CHECKLIST.md")
+DIST_WORKFLOW: Path = Path(".github/workflows/dist.yml")
+RELEASE_WORKFLOW: Path = Path(".github/workflows/release.yml")
+PUBLISHED_CRATE_FLAG: re.Pattern[str] = re.compile(r"-p (foch[A-Za-z0-9-]*)")
+PORTABLE_PACKAGE_COMMAND: str = "foch_dev portable package"
 REQUIRES_PYTHON_FLOOR: re.Pattern[str] = re.compile(r">=\s*([0-9]+\.[0-9]+)")
 REQUIRED_DESKTOP_RUNTIME_CRATES: frozenset[str] = frozenset({"foch", "tauri"})
 ALLOWED_DESKTOP_TAURI_PLUGIN_CRATES: frozenset[str] = frozenset()
@@ -590,6 +598,45 @@ def published_crates(packages: list[CargoPackage]) -> tuple[str, ...]:
 	return tuple(sorted(reached))
 
 
+def publish_order(packages: list[CargoPackage]) -> tuple[str, ...]:
+	"""The published crates in the order a release publishes them.
+
+	A crate comes after every workspace crate it depends on, so crates.io
+	holds a dependency before the crate that needs it. Crates that do not
+	depend on each other keep the alphabetical order of `published_crates`.
+	"""
+	published: tuple[str, ...] = published_crates(packages)
+	by_name: dict[str, CargoPackage] = {
+		package["name"]: package for package in packages
+	}
+	by_directory: dict[Path, CargoPackage] = packages_by_directory(packages)
+	dependencies: dict[str, set[str]] = {name: set() for name in published}
+	for name in published:
+		for dependency in by_name[name]["dependencies"]:
+			path: str | None = dependency.get("path")
+			if path is None or dependency["kind"] not in CLOSURE_DEPENDENCY_KINDS:
+				continue
+			target: CargoPackage | None = by_directory.get(Path(path).resolve())
+			if target is not None and target["name"] in dependencies:
+				dependencies[name].add(target["name"])
+	ordered: list[str] = []
+	placed: set[str] = set()
+	while len(ordered) < len(published):
+		ready: list[str] = sorted(
+			name
+			for name in published
+			if name not in placed and dependencies[name] <= placed
+		)
+		if not ready:
+			raise ValueError(
+				"the published crates depend on each other in a cycle: "
+				f"{sorted(set(published) - placed)}"
+			)
+		ordered.extend(ready)
+		placed.update(ready)
+	return tuple(ordered)
+
+
 def publishable_closure_problems(packages: list[CargoPackage]) -> list[str]:
 	"""Why the published crates would not build from registry artifacts alone.
 
@@ -752,6 +799,123 @@ def verify_distribution_metadata(repo_root: Path) -> None:
 		)
 
 
+def release_checklist_problems(
+	repo_root: Path, packages: list[CargoPackage]
+) -> list[str]:
+	"""Why the release checklist does not name the crates a release publishes.
+
+	The checklist names every crate in the commands that publish it, so the
+	names it carries must be exactly the published set: a crate that left the
+	checklist would be published without its release instructions.
+	"""
+	checklist = repo_root / RELEASE_CHECKLIST
+	if not checklist.exists():
+		return [f"{RELEASE_CHECKLIST.as_posix()} is missing"]
+	named = set(PUBLISHED_CRATE_FLAG.findall(checklist.read_text(encoding="utf-8")))
+	published = set(published_crates(packages))
+	return [
+		*(
+			f"{RELEASE_CHECKLIST.as_posix()} does not name the published crate {name}"
+			for name in sorted(published - named)
+		),
+		*(
+			f"{RELEASE_CHECKLIST.as_posix()} names {name}, which the release does not publish"
+			for name in sorted(named - published)
+		),
+	]
+
+
+def verify_release_checklist(repo_root: Path, packages: list[CargoPackage]) -> None:
+	problems: list[str] = release_checklist_problems(repo_root, packages)
+	if problems:
+		raise ValueError(
+			"the release checklist must name every published crate:\n"
+			+ "\n".join(problems)
+		)
+
+
+def workflow_jobs(path: Path) -> dict[str, dict[str, object]]:
+	"""The jobs of a workflow file, keyed by their id."""
+	document = yaml.safe_load(path.read_text(encoding="utf-8"))
+	jobs = document.get("jobs") if isinstance(document, dict) else None
+	if not isinstance(jobs, dict):
+		raise ValueError(f"{path} has no jobs")
+	return {str(name): job for name, job in jobs.items() if isinstance(job, dict)}
+
+
+def workflow_steps(job: dict[str, object]) -> list[dict[str, object]]:
+	"""The steps of a workflow job."""
+	steps = job.get("steps")
+	if not isinstance(steps, list):
+		return []
+	return [step for step in steps if isinstance(step, dict)]
+
+
+def uses_action(step: dict[str, object], action: str) -> bool:
+	"""Whether a step runs an action, with or without its version."""
+	return (
+		str(step.get("uses", "")).startswith(f"{action}@") or step.get("uses") == action
+	)
+
+
+def portable_artifact(repo_root: Path) -> str | None:
+	"""The artifact the dist workflow uploads for the portable package."""
+	for job in workflow_jobs(repo_root / DIST_WORKFLOW).values():
+		steps = workflow_steps(job)
+		if not any(
+			PORTABLE_PACKAGE_COMMAND in str(step.get("run", "")) for step in steps
+		):
+			continue
+		for step in steps:
+			if not uses_action(step, "actions/upload-artifact"):
+				continue
+			options = step.get("with")
+			if isinstance(options, dict) and isinstance(options.get("name"), str):
+				return str(options["name"])
+	return None
+
+
+def workflow_problems(repo_root: Path) -> list[str]:
+	"""Why the workflows do not publish the portable package.
+
+	The portable channel is one archive: `dist.yml` builds it and
+	`release.yml` attaches it to the release. A workflow that lost one of the
+	two ends would ship a release without the package.
+	"""
+	artifact = portable_artifact(repo_root)
+	if artifact is None:
+		return [f"{DIST_WORKFLOW.as_posix()} does not upload a portable package"]
+	downloads: list[dict[str, object]] = [
+		options
+		for job in workflow_jobs(repo_root / RELEASE_WORKFLOW).values()
+		for step in workflow_steps(job)
+		if uses_action(step, "actions/download-artifact")
+		for options in [step.get("with")]
+		if isinstance(options, dict)
+	]
+	fetched = any(
+		options.get("name") == artifact
+		or (
+			isinstance(options.get("pattern"), str)
+			and fnmatch.fnmatchcase(artifact, str(options["pattern"]))
+		)
+		for options in downloads
+	)
+	if not fetched:
+		return [
+			f"{RELEASE_WORKFLOW.as_posix()} does not download the {artifact} artifact"
+		]
+	return []
+
+
+def verify_workflows(repo_root: Path) -> None:
+	problems: list[str] = workflow_problems(repo_root)
+	if problems:
+		raise ValueError(
+			"the workflows disagree about the portable package:\n" + "\n".join(problems)
+		)
+
+
 def cargo_metadata(repo_root: Path) -> CargoMetadata:
 	result = subprocess.run(
 		[
@@ -778,6 +942,8 @@ def verify_repository(repo_root: Path) -> None:
 	verify_publishable_closure(metadata["packages"])
 	verify_schema_in_package(repo_root, metadata["packages"])
 	verify_distribution_metadata(repo_root)
+	verify_release_checklist(repo_root, metadata["packages"])
+	verify_workflows(repo_root)
 	actual = tuple(
 		sorted(
 			(package["name"], target["name"])

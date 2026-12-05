@@ -47,7 +47,7 @@ src/packages/foch-plugin-trade-blackhole/
 `foch-plugin.toml`(格式=1,仓库已支持自包含原生包导入,无需 registry 行/GitHub release):
 ```toml
 schema = 1
-[plugin]  id = "dev.foch.trade-blackhole" ... 
+[plugin]  id = "Acture/eu4-dynamic-trade-blackhole" ... 
 [target]  platform="windows-x86_64" game="eu4" game_versions="1.37.5" abi_major=1
 [entry]   kind="native" path="trade_blackhole.dll" phase="deferred"
 [config]  # enable、收敛系数、滞回比、每月最大变更边数、节点黑白名单、观察日志开关

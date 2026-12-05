@@ -145,7 +145,7 @@ the legacy object store part of the current product path.
   concrete EU4 semantics
 - `src/apps/foch-cli` — the `foch` binary, `foch lsp`, CLI integration tests,
   fixed-corpus merge-quality harness, and feature-gated maintainer examples
-- `src/packages/foch-annotation`, `foch-test`, `foch-runner`, `foch-lsp` —
+- `src/packages/foch-annotation`, `foch-test`, `foch-runtime`, `foch-lsp` —
   libraries linked into `foch`: annotations in EU4 comments, in-game test
   meaning and judging, the real-game runner, and the language server
 - `src/apps/foch-desktop` — the player-facing Tauri application, linked directly to

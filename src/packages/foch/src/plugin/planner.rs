@@ -1,12 +1,17 @@
 //! Turning a playset selection into one launch's frozen load order.
 //!
-//! [`plan`] is pure: given the game identity, the manifests available in the
-//! store, and the user's selection, it resolves versions, checks
-//! compatibility against each manifest and the central plugin registry, orders
-//! plugins by their declared dependencies and ordering constraints, and
-//! reports every problem it finds. It performs no I/O and
-//! never loads a DLL. The loader executes exactly what it returns; it does not
-//! re-order anything itself.
+//! [`plan`] is pure: given the game identity, the native ABI majors of the
+//! plugin host that will load the plan, the manifests available in the store,
+//! and the user's selection, it resolves versions, checks compatibility
+//! against each manifest and the central plugin registry, orders plugins by
+//! their declared dependencies and ordering constraints, and reports every
+//! problem it finds. It performs no I/O and never loads a DLL. The loader
+//! executes exactly what it returns; it does not re-order anything itself.
+//!
+//! This library defines no native ABI of its own. The caller that stages the
+//! plugin host passes that host's capability, which comes from the plugin SDK
+//! the host is built against; the host checks the frozen plan and each
+//! plugin's API table again when it loads them.
 //!
 //! Shared DLL basenames require known digests, including each entry DLL;
 //! missing digests are conservatively refused. Artifact-backed previews use
@@ -16,9 +21,6 @@
 use super::manifest::{Kind, Manifest, Phase};
 use semver::Version;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The ABI major versions this Foch build's host can load.
-pub const SUPPORTED_ABI_MAJOR: &[u32] = &[0];
 
 /// The platform tuple of the only target this build supports.
 pub const WINDOWS_X64: &str = "windows-x86_64";
@@ -76,7 +78,7 @@ pub enum Diagnostic {
 	Missing { id: String, version: Version },
 	/// Platform or game version is out of the declared range.
 	Incompatible { id: String, reason: String },
-	/// A native plugin's ABI major is not supported by this host.
+	/// A native plugin's ABI major is not one the plan's plugin host accepts.
 	UnsupportedAbi { id: String, abi_major: u32 },
 	/// A required dependency is absent, disabled, or version-mismatched.
 	Dependency {
@@ -115,8 +117,13 @@ impl Resolution {
 }
 
 /// Resolve and order the enabled selection against the store.
+///
+/// `host_abi_majors` are the native ABI majors the plugin host that will
+/// load this plan accepts. A native plugin declaring any other major is
+/// refused; legacy plugins declare no native ABI and are unaffected.
 pub fn plan(
 	game: &GameIdentity,
+	host_abi_majors: &[u32],
 	store: &BTreeMap<String, BTreeMap<Version, Manifest>>,
 	selection: &[Selection],
 ) -> Resolution {
@@ -163,7 +170,7 @@ pub fn plan(
 		}
 		if manifest.entry.kind == Kind::Native
 			&& let Some(abi) = manifest.target.abi_major
-			&& !SUPPORTED_ABI_MAJOR.contains(&abi)
+			&& !host_abi_majors.contains(&abi)
 		{
 			resolution.errors.push(Diagnostic::UnsupportedAbi {
 				id: item.id.clone(),
@@ -482,6 +489,10 @@ mod tests {
 	use super::*;
 	use crate::plugin::manifest::Manifest;
 
+	/// A host capability matching the fixtures' native `abi_major = 0`. The
+	/// library has no ABI of its own; a caller supplies its host's.
+	const HOST_ABI: &[u32] = &[0];
+
 	fn manifest(id: &str, version: &str, body: &str) -> Manifest {
 		// `body` is placed at the root, before any table header, so bare keys
 		// (load_after/load_before) and `[[depends]]`/`[[conflicts]]`/`[[files]]`
@@ -552,7 +563,7 @@ phase = "deferred"
 				select("leaf", "1.0.0"),
 				select("independent", "1.0.0"),
 			];
-			let forward = plan(&game(), &store, &choices);
+			let forward = plan(&game(), HOST_ABI, &store, &choices);
 			assert!(!forward.is_launchable(), "accepted repeated enabled IDs");
 			assert_eq!(
 				forward
@@ -573,13 +584,18 @@ phase = "deferred"
 				["independent"]
 			);
 			choices.reverse();
-			let reversed = plan(&game(), &store, &choices);
+			let reversed = plan(&game(), HOST_ABI, &store, &choices);
 			assert_eq!(forward.order, reversed.order);
 			assert_eq!(forward.errors, reversed.errors);
 		}
 		let mut disabled = select("duplicate", "2.0.0");
 		disabled.enabled = false;
-		let resolution = plan(&game(), &store, &[select("duplicate", "1.0.0"), disabled]);
+		let resolution = plan(
+			&game(),
+			HOST_ABI,
+			&store,
+			&[select("duplicate", "1.0.0"), disabled],
+		);
 		assert!(resolution.is_launchable());
 		assert_eq!(resolution.order.len(), 1);
 		assert_eq!(resolution.order[0].version, Version::new(1, 0, 0));
@@ -597,6 +613,7 @@ phase = "deferred"
 		]);
 		let resolution = plan(
 			&game(),
+			HOST_ABI,
 			&store,
 			&[select("leaf", "1.0.0"), select("base", "1.0.0")],
 		);
@@ -612,7 +629,7 @@ phase = "deferred"
 			"1.0.0",
 			"[[depends]]\nid = \"base\"\nversion = \"*\"",
 		)]);
-		let resolution = plan(&game(), &store, &[select("leaf", "1.0.0")]);
+		let resolution = plan(&game(), HOST_ABI, &store, &[select("leaf", "1.0.0")]);
 		assert!(!resolution.is_launchable());
 		assert!(resolution.order.is_empty());
 		assert!(matches!(
@@ -656,7 +673,7 @@ phase = "deferred"
 				.iter()
 				.map(|manifest| select(&manifest.plugin.id, "1.0.0"))
 				.collect();
-			let resolution = plan(&game(), &store(manifests), &selected);
+			let resolution = plan(&game(), HOST_ABI, &store(manifests), &selected);
 			assert!(!resolution.is_launchable(), "{problem}");
 			assert!(
 				!resolution
@@ -694,6 +711,7 @@ phase = "deferred"
 		]);
 		let resolution = plan(
 			&game(),
+			HOST_ABI,
 			&store,
 			&[select("base", "1.0.0"), select("leaf", "1.0.0")],
 		);
@@ -719,7 +737,7 @@ phase = "deferred"
 		let unicode = "io.github.yozoratempest.eu4-unicode-patch";
 		let menu = "io.github.yozoratempest.eu4-menu-patch";
 		let eu4dll = "io.github.matanki-saito.eu4dll";
-		let refused = plan(&game(), &store, &pick(&[unicode, eu4dll]));
+		let refused = plan(&game(), HOST_ABI, &store, &pick(&[unicode, eu4dll]));
 		assert!(!refused.is_launchable());
 		let because = crate::plugin::registry::plugins()
 			.iter()
@@ -736,9 +754,9 @@ phase = "deferred"
 			Diagnostic::Conflict { id, with, reason: Some(reason) }
 				if id == unicode && with == eu4dll && reason == &because
 		)));
-		assert!(plan(&game(), &store, &pick(&[unicode, menu])).is_launchable());
-		assert!(plan(&game(), &store, &pick(&[menu, eu4dll])).is_launchable());
-		assert!(!plan(&game(), &store, &pick(&[unicode, menu, eu4dll])).is_launchable());
+		assert!(plan(&game(), HOST_ABI, &store, &pick(&[unicode, menu])).is_launchable());
+		assert!(plan(&game(), HOST_ABI, &store, &pick(&[menu, eu4dll])).is_launchable());
+		assert!(!plan(&game(), HOST_ABI, &store, &pick(&[unicode, menu, eu4dll])).is_launchable());
 	}
 
 	#[test]
@@ -753,6 +771,7 @@ phase = "deferred"
 		]);
 		let resolution = plan(
 			&game(),
+			HOST_ABI,
 			&store,
 			&[select("a", "1.0.0"), select("b", "1.0.0")],
 		);
@@ -772,6 +791,7 @@ phase = "deferred"
 		]);
 		let resolution = plan(
 			&game(),
+			HOST_ABI,
 			&store,
 			&[select("a", "1.0.0"), select("b", "1.0.0")],
 		);
@@ -783,7 +803,7 @@ phase = "deferred"
 		let store = store(vec![manifest("a", "1.0.0", "")]);
 		let mut game = game();
 		game.version = Version::parse("1.38.0").unwrap();
-		let resolution = plan(&game, &store, &[select("a", "1.0.0")]);
+		let resolution = plan(&game, HOST_ABI, &store, &[select("a", "1.0.0")]);
 		assert!(matches!(
 			resolution.errors[0],
 			Diagnostic::Incompatible { .. }
@@ -791,11 +811,52 @@ phase = "deferred"
 	}
 
 	#[test]
+	fn native_abi_support_is_the_callers_host_and_legacy_plugins_need_none() {
+		let mut native = manifest("native", "1.0.0", "");
+		native.target.abi_major = Some(2);
+		let mut legacy = manifest("legacy", "1.0.0", "");
+		legacy.entry.kind = Kind::Legacy;
+		legacy.target.abi_major = None;
+		let store = store(vec![native, legacy]);
+		let selections = [select("native", "1.0.0"), select("legacy", "1.0.0")];
+		let ids = |resolution: &Resolution| -> Vec<String> {
+			resolution
+				.order
+				.iter()
+				.map(|plugin| plugin.id.clone())
+				.collect()
+		};
+
+		// The same manifests plan against a host that loads ABI 2 ...
+		let compatible = plan(&game(), &[0, 2], &store, &selections);
+		assert!(compatible.is_launchable(), "{compatible:?}");
+		assert_eq!(ids(&compatible), ["legacy", "native"]);
+
+		// ... and the native one is refused for a host that does not, while
+		// the legacy plugin keeps its place.
+		let incompatible = plan(&game(), HOST_ABI, &store, &selections);
+		assert_eq!(
+			incompatible.errors,
+			[Diagnostic::UnsupportedAbi {
+				id: "native".into(),
+				abi_major: 2,
+			}]
+		);
+		assert_eq!(ids(&incompatible), ["legacy"]);
+
+		// Legacy plugins declare no native ABI, so even a host that loads no
+		// native plugin plans them.
+		let legacy_only = plan(&game(), &[], &store, &[select("legacy", "1.0.0")]);
+		assert!(legacy_only.is_launchable(), "{legacy_only:?}");
+		assert_eq!(ids(&legacy_only), ["legacy"]);
+	}
+
+	#[test]
 	fn disabled_selections_are_ignored() {
 		let store = store(vec![manifest("a", "1.0.0", "")]);
 		let mut item = select("a", "1.0.0");
 		item.enabled = false;
-		let resolution = plan(&game(), &store, &[item]);
+		let resolution = plan(&game(), HOST_ABI, &store, &[item]);
 		assert!(resolution.is_launchable());
 		assert!(resolution.order.is_empty());
 	}
@@ -825,6 +886,7 @@ phase = "deferred"
 		let store = store(vec![a, b]);
 		let resolution = plan(
 			&game(),
+			HOST_ABI,
 			&store,
 			&[select("a", "1.0.0"), select("b", "1.0.0")],
 		);
@@ -844,13 +906,22 @@ phase = "deferred"
 		let selections = [select("a-deferred", "1.0.0"), select("z-entry", "1.0.0")];
 		let ordered = plan(
 			&game(),
+			HOST_ABI,
 			&store(vec![deferred.clone(), entry.clone()]),
 			&selections,
 		);
 		assert!(ordered.is_launchable());
 		assert_eq!(ordered.order[0].id, "z-entry");
 		entry.load_after.push("a-deferred".into());
-		assert!(!plan(&game(), &store(vec![deferred, entry]), &selections).is_launchable());
+		assert!(
+			!plan(
+				&game(),
+				HOST_ABI,
+				&store(vec![deferred, entry]),
+				&selections
+			)
+			.is_launchable()
+		);
 	}
 
 	#[test]
@@ -868,6 +939,7 @@ phase = "deferred"
 		assert!(
 			!plan(
 				&game(),
+				HOST_ABI,
 				&store(vec![a, b]),
 				&[select("a", "1.0.0"), select("b", "1.0.0")]
 			)
@@ -888,9 +960,17 @@ phase = "deferred"
 			"[[files]]\npath=\"shared.dll\"\nsha256=\"aa\"",
 		);
 		let selections = [select("a", "1.0.0"), select("b", "1.0.0")];
-		assert!(plan(&game(), &store(vec![a.clone(), b.clone()]), &selections).is_launchable());
+		assert!(
+			plan(
+				&game(),
+				HOST_ABI,
+				&store(vec![a.clone(), b.clone()]),
+				&selections
+			)
+			.is_launchable()
+		);
 		b.entry.path = format!("other/{}", a.entry.path.to_uppercase());
-		assert!(!plan(&game(), &store(vec![a, b]), &selections).is_launchable());
+		assert!(!plan(&game(), HOST_ABI, &store(vec![a, b]), &selections).is_launchable());
 	}
 
 	#[test]
@@ -908,6 +988,7 @@ phase = "deferred"
 		assert!(
 			plan(
 				&game(),
+				HOST_ABI,
 				&store(vec![a, b]),
 				&[select("a", "1.0.0"), select("b", "1.0.0")]
 			)
@@ -925,6 +1006,7 @@ phase = "deferred"
 		);
 		let resolution = plan(
 			&game(),
+			HOST_ABI,
 			&store(vec![a, b]),
 			&[select("a", "1.0.0"), select("b", "1.0.0")],
 		);
@@ -938,6 +1020,7 @@ phase = "deferred"
 		let z = manifest("z", "1.0.0", "[[conflicts]]\nid=\"a\"\nversion=\"*\"");
 		let resolution = plan(
 			&game(),
+			HOST_ABI,
 			&store(vec![a, z]),
 			&[select("a", "1.0.0"), select("z", "1.0.0")],
 		);

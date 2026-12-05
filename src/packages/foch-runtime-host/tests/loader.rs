@@ -1793,6 +1793,34 @@ fn invalid_plan_leaves_proxy_operational_and_writes_a_diagnostic() {
 }
 
 #[test]
+fn real_host_refuses_a_native_abi_management_was_told_to_accept() {
+	use sha2::{Digest, Sha256};
+	let rt = Runtime::new();
+	let supported = foch_runtime::plan::SUPPORTED_ABI_MAJORS;
+	let unsupported = supported.iter().max().unwrap() + 1;
+	let mut plugin = rt.plugin("native", "native", "entry");
+	plugin["abi_major"] = unsupported.into();
+	plugin["sha256"] = format!(
+		"{:x}",
+		Sha256::digest(fs::read(rt.path("plugins/native.dll")).unwrap())
+	)
+	.into();
+	plugin["dirs"] = json!({});
+	plugin["status"] = Value::Null;
+	rt.plan(vec![plugin]);
+	// Management validates against the capability its caller passes, so a
+	// caller that claims its host loads this major gets the plan through ...
+	let managed: foch::plugin::deployment::HostPlan =
+		serde_json::from_slice(&fs::read(rt.path("foch-host/plan.json")).unwrap()).unwrap();
+	assert!(managed.validate(supported).is_err());
+	managed.validate(&[unsupported]).unwrap();
+	// ... and the real host refuses it before loading any plugin.
+	assert!(rt.run("forward-only").is_empty());
+	let error = fs::read_to_string(rt.path("foch-host/host-error.txt")).unwrap();
+	assert!(error.contains("native ABI major"), "{error}");
+}
+
+#[test]
 fn event_files_cannot_redirect_host_writes_outside_the_runtime() {
 	let original = "{\"guard\":\"original bytes\"}\n";
 	for mode in ["existing", "missing", "hardlink"] {
@@ -2146,9 +2174,10 @@ fn management_stages_a_wire_plan_that_the_real_host_executes() {
 	fs::copy(&native_source, &linked_source).unwrap();
 	fs::remove_file(&native_source).unwrap();
 	fs::hard_link(&linked_source, &native_source).unwrap();
-	let selected = deployment::resolve(&game, &store, &selections).unwrap();
+	let host_abi = foch_runtime::plan::SUPPORTED_ABI_MAJORS;
+	let selected = deployment::resolve(&game, host_abi, &store, &selections).unwrap();
 	fs::write(&linked_source, "changed").unwrap();
-	assert!(deployment::resolve(&game, &store, &selections).is_err());
+	assert!(deployment::resolve(&game, host_abi, &store, &selections).is_err());
 	let layer = foch_runtime::runner::runtime::RuntimeLayer::prepare(
 		source.path(),
 		&output.path().join("rt"),
@@ -2170,7 +2199,7 @@ fn management_stages_a_wire_plan_that_the_real_host_executes() {
 		)
 		.unwrap();
 	let wire = serde_json::to_string(&prepared.plan).unwrap();
-	prepared.plan.validate().unwrap();
+	prepared.plan.validate(host_abi).unwrap();
 	let parsed = foch_runtime::plan::parse(&wire).unwrap();
 	assert_eq!(
 		parsed
@@ -2183,7 +2212,7 @@ fn management_stages_a_wire_plan_that_the_real_host_executes() {
 	let events = run_runtime(&layer.directory, "native");
 	assert_eq!(states(&events, "z-native").last(), Some(&"active"));
 	assert_eq!(states(&events, "a-legacy").last(), Some(&"active"));
-	let actual = deployment::states(&prepared.plan, &layer.directory).unwrap();
+	let actual = deployment::states(&prepared.plan, &layer.directory, host_abi).unwrap();
 	assert_eq!(actual["z-native"]["state"], "active");
 	assert!(!actual.contains_key("disabled"));
 	// Keep management's preflight aligned with the host's actual wire parser.
@@ -2201,7 +2230,7 @@ fn management_stages_a_wire_plan_that_the_real_host_executes() {
 		}
 		let managed: deployment::HostPlan = serde_json::from_value(invalid.clone()).unwrap();
 		assert!(
-			managed.validate().is_err(),
+			managed.validate(host_abi).is_err(),
 			"management accepted case {change}"
 		);
 		assert!(

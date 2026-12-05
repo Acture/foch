@@ -32,8 +32,8 @@ pub const MAX_PLAN_BYTES: usize = 1024 * 1024;
 /// Bound each event record while streaming the run's state history.
 const MAX_EVENT_RECORD_BYTES: usize = 1024 * 1024;
 
-fn wire_bytes(plan: &HostPlan) -> io::Result<Vec<u8>> {
-	plan.validate().map_err(io::Error::other)?;
+fn wire_bytes(plan: &HostPlan, host_abi_majors: &[u32]) -> io::Result<Vec<u8>> {
+	plan.validate(host_abi_majors).map_err(io::Error::other)?;
 	let bytes = serde_json::to_vec_pretty(plan)?;
 	if bytes.len() > MAX_PLAN_BYTES {
 		return Err(io::Error::other("host plan exceeds the 1 MiB limit"));
@@ -59,8 +59,10 @@ pub struct HostPlugin {
 impl HostPlan {
 	/// Validate the format-1 contract before starting the game. Package
 	/// semantics are checked on import/resolve; these are the final wire paths,
-	/// identities and phase order the host will actually receive.
-	pub fn validate(&self) -> Result<(), String> {
+	/// identities and phase order the host will actually receive. A native
+	/// entry must declare one of `host_abi_majors`, the receiving host's
+	/// capability (see [`planner::plan`]); the host checks it again on load.
+	pub fn validate(&self, host_abi_majors: &[u32]) -> Result<(), String> {
 		if self.format != 1
 			|| self.run_id.is_empty()
 			|| self.run_id.len() > 256
@@ -87,7 +89,9 @@ impl HostPlan {
 				|| plugin.phase < phase
 				|| plugin.phase == Phase::ProcessAttach
 				|| (plugin.kind == Kind::Native
-					&& plugin.abi_major != Some(foch_plugin_sdk::ABI_MAJOR))
+					&& !plugin
+						.abi_major
+						.is_some_and(|abi| host_abi_majors.contains(&abi)))
 				|| plugin.sha256.len() != 64
 				|| !plugin.sha256.bytes().all(|b| b.is_ascii_hexdigit())
 				|| !serde_json::from_str::<Value>(&plugin.config_json)
@@ -153,6 +157,7 @@ struct Package {
 
 pub struct Deployment {
 	game_version: String,
+	host_abi_majors: Vec<u32>,
 	packages: Vec<Package>,
 	resolution: planner::Resolution,
 }
@@ -173,8 +178,11 @@ pub struct Artifact {
 
 /// Resolve real installed artifacts, refusing missing or ambiguous versions.
 /// All bytes are validated and retained before runtime construction begins.
+/// `host_abi_majors` is the capability of the plugin host the caller stages,
+/// as in [`planner::plan`]; staging checks the wire plan against it as well.
 pub fn resolve(
 	game: &GameIdentity,
+	host_abi_majors: &[u32],
 	store_root: &Path,
 	selection: &[Selection],
 ) -> Result<Deployment, String> {
@@ -246,7 +254,7 @@ pub fn resolve(
 			.insert(choice.version.clone(), manifest);
 		packages.insert(choice.id.clone(), Package { validated, config });
 	}
-	let resolution = planner::plan(game, &catalog, selection);
+	let resolution = planner::plan(game, host_abi_majors, &catalog, selection);
 	if !resolution.is_launchable() {
 		return Err(format!(
 			"plugin plan is not launchable: {:?}",
@@ -260,6 +268,7 @@ pub fn resolve(
 		.collect();
 	Ok(Deployment {
 		game_version: game.version.to_string(),
+		host_abi_majors: host_abi_majors.to_vec(),
 		packages,
 		resolution,
 	})
@@ -449,7 +458,7 @@ impl Deployment {
 				package_sha256: package.validated.digest.clone(),
 			});
 		}
-		let bytes = wire_bytes(&plan)?;
+		let bytes = wire_bytes(&plan, &self.host_abi_majors)?;
 		let plan_sha256 = hash(&bytes);
 		store::create_package_file(&runtime.join("foch-host/plan.json"), &bytes)?;
 		store::create_package_file(
@@ -717,8 +726,13 @@ fn update_ini(text: &str, changes: BTreeMap<(String, String), String>) -> String
 
 /// Read only complete state records belonging to this frozen run. Missing
 /// entries stay not_loaded; a partial final JSONL line is retried next time.
-pub fn states(plan: &HostPlan, runtime: &Path) -> io::Result<BTreeMap<String, Value>> {
-	plan.validate().map_err(io::Error::other)?;
+/// `host_abi_majors` is the host capability the plan is validated against.
+pub fn states(
+	plan: &HostPlan,
+	runtime: &Path,
+	host_abi_majors: &[u32],
+) -> io::Result<BTreeMap<String, Value>> {
+	plan.validate(host_abi_majors).map_err(io::Error::other)?;
 	let directory = status_directory(runtime)?;
 	let declared = Path::new(&plan.events);
 	if !declared
@@ -778,7 +792,8 @@ pub fn states(plan: &HostPlan, runtime: &Path) -> io::Result<BTreeMap<String, Va
 }
 
 /// Validate runtime ownership and the opened plan handle before parsing bytes.
-pub fn read_plan(runtime: &Path) -> io::Result<HostPlan> {
+/// `host_abi_majors` is the host capability the plan is validated against.
+pub fn read_plan(runtime: &Path, host_abi_majors: &[u32]) -> io::Result<HostPlan> {
 	let directory = status_directory(runtime)?;
 	let file = open_status_file(&directory.join("plan.json"))?;
 	let mut bytes = Vec::new();
@@ -788,7 +803,7 @@ pub fn read_plan(runtime: &Path) -> io::Result<HostPlan> {
 		return Err(io::Error::other("host plan exceeds the 1 MiB limit"));
 	}
 	let plan: HostPlan = serde_json::from_slice(&bytes)?;
-	plan.validate().map_err(io::Error::other)?;
+	plan.validate(host_abi_majors).map_err(io::Error::other)?;
 	Ok(plan)
 }
 
@@ -870,6 +885,10 @@ fn open_status_file(path: &Path) -> io::Result<fs::File> {
 mod tests {
 	use super::*;
 
+	/// A host capability matching the fixtures' native ABI major 0. The
+	/// library has no ABI of its own; a caller supplies its host's.
+	const HOST_ABI: &[u32] = &[0];
+
 	#[cfg(unix)]
 	#[test]
 	fn status_file_open_refuses_a_leaf_symlink_swap_after_metadata_validation() {
@@ -920,7 +939,7 @@ mod tests {
 					config_json: "{}".into(),
 					dirs: BTreeMap::new(),
 					status: None,
-					abi_major: Some(foch_plugin_sdk::ABI_MAJOR),
+					abi_major: Some(0),
 				})
 				.collect(),
 		};
@@ -938,7 +957,7 @@ mod tests {
 			}
 			fs::write(root.path().join("foch-host/events.jsonl"), bytes).unwrap();
 			assert!(
-				states(&plan, root.path())
+				states(&plan, root.path(), HOST_ABI)
 					.unwrap_err()
 					.to_string()
 					.contains("event record exceeds")
@@ -981,7 +1000,7 @@ mod tests {
 		)
 		.unwrap();
 		drop(file);
-		let result = states(&plan, root.path()).unwrap();
+		let result = states(&plan, root.path(), HOST_ABI).unwrap();
 		assert_eq!(result["a"]["state"], "active");
 		assert_eq!(result["b"]["state"], "failed");
 	}
@@ -1200,6 +1219,7 @@ adapter = { ini = "config.ini", section = "options", key = "flag" }
 		let data = scratch.path().join("data");
 		let mut deployment = Deployment {
 			game_version: "1.37.5".into(),
+			host_abi_majors: HOST_ABI.to_vec(),
 			packages: Vec::new(),
 			resolution: Default::default(),
 		};
@@ -1298,7 +1318,7 @@ adapter = { ini = "config.ini", section = "options", key = "flag" }
 			enabled: true,
 			config: json!({}),
 		};
-		assert!(resolve(&game, root.path(), &[chosen]).is_err());
+		assert!(resolve(&game, HOST_ABI, root.path(), &[chosen]).is_err());
 	}
 
 	#[test]
@@ -1358,11 +1378,52 @@ adapter = { ini = "config.ini", section = "options", key = "flag" }
 				config_json: "{}".into(),
 				dirs: BTreeMap::new(),
 				status: None,
-				abi_major: Some(foch_plugin_sdk::ABI_MAJOR),
+				abi_major: Some(0),
 			}],
 		};
-		assert!(wire_bytes(&plan).is_ok());
+		assert!(wire_bytes(&plan, HOST_ABI).is_ok());
 		plan.plugins[0].config_json = json!({"text":"x".repeat(MAX_PLAN_BYTES)}).to_string();
-		assert!(wire_bytes(&plan).is_err());
+		assert!(wire_bytes(&plan, HOST_ABI).is_err());
+	}
+
+	#[test]
+	fn wire_plan_native_abi_follows_the_callers_host_and_legacy_entries_need_none() {
+		let entry = |id: &str, kind: Kind, abi_major: Option<u32>| HostPlugin {
+			id: id.into(),
+			version: "1.0.0".into(),
+			kind,
+			phase: Phase::Entry,
+			path: format!(r"C:\rt\{id}.dll"),
+			sha256: "a".repeat(64),
+			config_json: "{}".into(),
+			dirs: BTreeMap::new(),
+			status: None,
+			abi_major,
+		};
+		let mut plan = HostPlan {
+			format: 1,
+			run_id: "abi".into(),
+			game_version: "1.37.5".into(),
+			events: r"C:\rt\events.jsonl".into(),
+			plugins: vec![
+				entry("legacy", Kind::Legacy, None),
+				entry("native", Kind::Native, Some(2)),
+			],
+		};
+		// The receiving host's capability decides which native majors pass.
+		assert!(plan.validate(&[0, 2]).is_ok());
+		assert!(wire_bytes(&plan, &[2]).is_ok());
+		assert_eq!(
+			plan.validate(HOST_ABI).unwrap_err(),
+			"native: invalid host plan entry"
+		);
+		assert!(wire_bytes(&plan, HOST_ABI).is_err());
+		// A native entry that declares no major never passes.
+		plan.plugins[1].abi_major = None;
+		assert!(plan.validate(&[0, 2]).is_err());
+		// Legacy entries carry no native ABI and pass for any host, even one
+		// that loads no native plugin.
+		plan.plugins.truncate(1);
+		assert!(plan.validate(&[]).is_ok());
 	}
 }

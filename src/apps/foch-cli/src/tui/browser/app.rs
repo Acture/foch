@@ -1213,6 +1213,7 @@ impl App {
 			&selections,
 			&declared,
 			game.as_ref(),
+			foch_runtime::plan::SUPPORTED_ABI_MAJORS,
 		) {
 			Ok(overview) => {
 				let last = overview.plugins.len().saturating_sub(1);
@@ -1535,8 +1536,9 @@ impl App {
 			});
 			return;
 		};
-		match plugin::deployment::read_plan(&run_dir)
-			.and_then(|plan| plugin::deployment::states(&plan, &run_dir))
+		let host_abi = foch_runtime::plan::SUPPORTED_ABI_MAJORS;
+		match plugin::deployment::read_plan(&run_dir, host_abi)
+			.and_then(|plan| plugin::deployment::states(&plan, &run_dir, host_abi))
 		{
 			Ok(states) => {
 				self.runtime_states = states
@@ -2523,7 +2525,7 @@ max = 2
 				app.store_root.as_ref().unwrap(),
 				app.selections_path.as_ref().unwrap(),
 				&[foch::plugin::DeclaredModPlugin {
-					plugin_id: "dev.foch.eu4-dynamic-trade-blackhole".into(),
+					plugin_id: "Acture/eu4-dynamic-trade-blackhole".into(),
 					repo: Some("Acture/eu4-dynamic-trade-blackhole".into()),
 					game: "eu4".into(),
 					game_versions: None,
@@ -2533,13 +2535,14 @@ max = 2
 					source_mods: vec!["Dynamic Trade".into()],
 				}],
 				None,
+				foch_runtime::plan::SUPPORTED_ABI_MAJORS,
 			)
 			.unwrap(),
 		);
 		let shown = rendered(&app);
 		assert!(
 			shown.contains(
-				"Mod \"Dynamic Trade\" recommends plugin dev.foch.eu4-dynamic-trade-blackhole"
+				"Mod \"Dynamic Trade\" recommends plugin Acture/eu4-dynamic-trade-blackhole"
 			),
 			"{shown}"
 		);

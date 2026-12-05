@@ -78,8 +78,8 @@ demands and concessions as a single merged, net-priced offer.
   checks the host ABI (`abi_major = 0`), the exact `eu4.exe` SHA-256 digest,
   and all 17 code sites in `src/profile.rs`. Any other executable or modified
   instruction site is refused cleanly, leaving the vanilla peace editor active.
-- **Workspace dependencies**: Built against `foch-plugin-sdk` (`=0.0.1`) and
-  `foch-runtime` (`=0.0.2`), loaded at runtime by `foch-runtime-host`
+- **Workspace dependencies**: Built against `foch-plugin-sdk` (`=0.0.3`) and
+  `foch-runtime` (`=0.0.3`), loaded at runtime by `foch-runtime-host`
   (`foch_runtime_host.dll`), and managed through the `foch` CLI (`foch-cli`).
 
 ## Overhaul mod compatibility

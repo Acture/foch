@@ -1668,6 +1668,7 @@ sha256 = "{}"
 				version: "1.37.5".parse().unwrap(),
 				platform: planner::WINDOWS_X64.into(),
 			},
+			foch_runtime::plan::SUPPORTED_ABI_MAJORS,
 			&store_root,
 			&selected,
 		)
@@ -1689,6 +1690,92 @@ sha256 = "{}"
 		assert_eq!(code, i32::from(!launchable), "{stdout}\n{stderr}");
 		let output: serde_json::Value = serde_json::from_str(&stdout).unwrap();
 		assert_eq!(output["launchable"], launchable);
+	}
+}
+
+#[test]
+fn plugin_plan_takes_native_abi_support_from_the_runtime_host() {
+	use foch::plugin::{selection, store};
+	let supported = foch_runtime::plan::SUPPORTED_ABI_MAJORS;
+	let unsupported = supported.iter().max().unwrap() + 1;
+	for abi in [supported[0], unsupported] {
+		let scratch = TempDir::new().unwrap();
+		let game = scratch.path().join("game");
+		write_game_version(&game, "1.37.5.0");
+		let mut dll = vec![0u8; 0x80];
+		dll[..2].copy_from_slice(b"MZ");
+		dll[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+		dll[0x40..0x44].copy_from_slice(b"PE\0\0");
+		dll[0x44..0x46].copy_from_slice(&store::MACHINE_AMD64.to_le_bytes());
+		let manifest = format!(
+			r#"schema = 1
+[plugin]
+id = "dev.foch.sample"
+name = "Sample"
+version = "1.0.0"
+[target]
+platform = "windows-x86_64"
+game = "eu4"
+game_versions = "*"
+abi_major = {abi}
+[entry]
+kind = "native"
+path = "sample.dll"
+phase = "deferred"
+"#
+		);
+		let package = store::validate(vec![
+			store::ArchiveEntry {
+				path: "foch-plugin.toml".into(),
+				data: manifest.into_bytes(),
+			},
+			store::ArchiveEntry {
+				path: "sample.dll".into(),
+				data: dll,
+			},
+		])
+		.unwrap();
+		store::install(&scratch.path().join(".foch-data/plugins/store"), &package).unwrap();
+		let mut selections = selection::Selections::default();
+		selections.set_playset(
+			"test",
+			selection::PlaysetSelections {
+				plugins: BTreeMap::from([(
+					"dev.foch.sample".into(),
+					selection::Choice {
+						version: "1.0.0".parse().unwrap(),
+						enabled: true,
+						config: BTreeMap::new(),
+					},
+				)]),
+			},
+		);
+		selections
+			.save(&scratch.path().join("plugins/selections.toml"))
+			.unwrap();
+		let (code, stdout, stderr) = run_foch(
+			&[
+				"plugin",
+				"plan",
+				"--playset",
+				"test",
+				"--game-path",
+				game.to_str().unwrap(),
+				"--format",
+				"json",
+			],
+			scratch.path(),
+		);
+		let launchable = supported.contains(&abi);
+		assert_eq!(code, i32::from(!launchable), "{stdout}\n{stderr}");
+		let output: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+		assert_eq!(output["launchable"], launchable, "{stdout}");
+		let refused = output["errors"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.any(|error| error.as_str().unwrap().contains("UnsupportedAbi"));
+		assert_eq!(refused, !launchable, "{stdout}");
 	}
 }
 

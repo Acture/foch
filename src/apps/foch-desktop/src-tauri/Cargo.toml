@@ -26,6 +26,10 @@ foch-runtime.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# A build that ships to players passes `--features tauri/custom-protocol`, so
+# the app serves its embedded frontend instead of the development server at
+# `devUrl`. It is not a feature of this crate: `--all-features` lint and test
+# runs would then need the built frontend bundle.
 tauri = { version = "2.11.5", features = [] }
 toml.workspace = true
 uuid = { version = "1.23.1", features = ["serde", "v4"] }

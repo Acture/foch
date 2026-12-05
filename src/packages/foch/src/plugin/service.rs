@@ -104,12 +104,15 @@ pub struct PluginOverview {
 }
 
 /// Join installed packages, the built-in registry, and playset declarations.
+/// With a game identity, the overview also previews the load plan for a
+/// plugin host that accepts `host_abi_majors` (see [`planner::plan`]).
 pub fn build_overview(
 	playset: &str,
 	store_root: &Path,
 	selections_path: &Path,
 	declared_plugins: &[DeclaredModPlugin],
 	game_identity: Option<&GameIdentity>,
+	host_abi_majors: &[u32],
 ) -> Result<PluginOverview, ServiceError> {
 	let (installed, mut problems) = store::catalog(store_root);
 	let (catalog, catalog_problems) = store::catalog_with_defaults(store_root, builtin::adapters());
@@ -145,7 +148,7 @@ pub fn build_overview(
 	mark_enabled_conflicts(&mut plugins);
 
 	let plan = game_identity.map(|game| {
-		let resolution = planner::plan(game, &catalog, &chosen.to_selections());
+		let resolution = planner::plan(game, host_abi_majors, &catalog, &chosen.to_selections());
 		PluginPlanSummary {
 			launchable: resolution.is_launchable(),
 			order: resolution
@@ -528,6 +531,10 @@ mod tests {
 	use crate::plugin::planner::WINDOWS_X64;
 	use std::fs;
 
+	/// A host capability matching native ABI major 0. The library has no ABI
+	/// of its own; a caller supplies its host's.
+	const HOST_ABI: &[u32] = &[0];
+
 	const DEMO: &str = r#"
 schema = 1
 
@@ -575,16 +582,17 @@ default = "alpha"
 		fs::create_dir(&store).unwrap();
 		let selections = temp.path().join("selections.toml");
 		let declared = vec![DeclaredModPlugin {
-			plugin_id: "dev.foch.eu4-dynamic-trade-blackhole".into(),
+			plugin_id: "Acture/eu4-dynamic-trade-blackhole".into(),
 			repo: Some("Acture/eu4-dynamic-trade-blackhole".into()),
 			game: "eu4".into(),
 			game_versions: Some("=1.37.5".into()),
 			required: true,
-			min_version: Some("0.1.0".into()),
+			min_version: Some("0.0.1".into()),
 			sha256: None,
 			source_mods: vec!["Dynamic Trade".into()],
 		}];
-		let overview = build_overview("play", &store, &selections, &declared, None).unwrap();
+		let overview =
+			build_overview("play", &store, &selections, &declared, None, HOST_ABI).unwrap();
 		assert!(
 			overview
 				.plugins
@@ -594,7 +602,7 @@ default = "alpha"
 		let companion = overview
 			.plugins
 			.iter()
-			.find(|plugin| plugin.id == "dev.foch.eu4-dynamic-trade-blackhole")
+			.find(|plugin| plugin.id == "Acture/eu4-dynamic-trade-blackhole")
 			.expect("declared plugin");
 		assert_eq!(companion.badge, PluginBadge::NotInstalled);
 		assert_eq!(
@@ -663,7 +671,8 @@ default = "alpha"
 			version: Version::parse("1.37.5").unwrap(),
 			platform: WINDOWS_X64.into(),
 		};
-		let overview = build_overview("play", &store, &selections, &[], Some(&game)).unwrap();
+		let overview =
+			build_overview("play", &store, &selections, &[], Some(&game), HOST_ABI).unwrap();
 		let demo = overview
 			.plugins
 			.iter()
@@ -681,7 +690,7 @@ default = "alpha"
 		assert_eq!(limit.min, Some(0));
 		assert_eq!(limit.max, Some(2));
 		set_plugin_enabled(&selections, &store, "play", "demo.plugin", false, None).unwrap();
-		let overview = build_overview("play", &store, &selections, &[], None).unwrap();
+		let overview = build_overview("play", &store, &selections, &[], None, HOST_ABI).unwrap();
 		let demo = overview
 			.plugins
 			.iter()
@@ -695,5 +704,56 @@ default = "alpha"
 				.iter()
 				.any(|plugin| plugin.badge == PluginBadge::NotInstalled)
 		);
+	}
+
+	#[test]
+	fn plan_preview_refuses_native_abis_the_callers_host_does_not_accept() {
+		let temp = tempfile::tempdir().unwrap();
+		let store = temp.path().join("store");
+		let dir = store.join("demo.native").join("0.1.0+local");
+		fs::create_dir_all(&dir).unwrap();
+		let native = DEMO
+			.replace("demo.plugin", "demo.native")
+			.replace(
+				"game_versions = \"*\"",
+				"game_versions = \"*\"\nabi_major = 0",
+			)
+			.replace("kind = \"legacy\"", "kind = \"native\"");
+		fs::write(dir.join("foch-plugin.toml"), native).unwrap();
+		let selections = temp.path().join("selections.toml");
+		set_plugin_enabled(
+			&selections,
+			&store,
+			"play",
+			"demo.native",
+			true,
+			Some(Version::parse("0.1.0").unwrap()),
+		)
+		.unwrap();
+		let game = GameIdentity {
+			game: "eu4".into(),
+			version: Version::parse("1.37.5").unwrap(),
+			platform: WINDOWS_X64.into(),
+		};
+		let preview = |host_abi_majors: &[u32]| {
+			build_overview(
+				"play",
+				&store,
+				&selections,
+				&[],
+				Some(&game),
+				host_abi_majors,
+			)
+			.unwrap()
+			.plan
+			.unwrap()
+		};
+		let compatible = preview(HOST_ABI);
+		assert!(compatible.launchable, "{compatible:?}");
+		assert_eq!(compatible.order, ["demo.native 0.1.0"]);
+		let incompatible = preview(&[1]);
+		assert!(!incompatible.launchable);
+		assert!(incompatible.order.is_empty());
+		assert_eq!(incompatible.errors, ["demo.native ABI 0 is not supported"]);
 	}
 }

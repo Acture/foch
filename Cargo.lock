@@ -1336,7 +1336,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "foch"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "bincode",
  "blake3",
@@ -1346,7 +1346,6 @@ dependencies = [
  "encoding_rs",
  "filetime",
  "flate2",
- "foch-plugin-sdk",
  "globset",
  "jomini",
  "keyvalues-parser",
@@ -1381,7 +1380,7 @@ dependencies = [
 
 [[package]]
 name = "foch-annotation"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "foch",
  "jomini",
@@ -1390,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "foch-cli"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "blake3",
  "clap",
@@ -1427,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "foch-desktop"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "dirs",
  "foch",
@@ -1444,7 +1443,7 @@ dependencies = [
 
 [[package]]
 name = "foch-eu4-decide"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "foch-eu4-gnn",
  "foch-eu4-state",
@@ -1456,7 +1455,7 @@ dependencies = [
 
 [[package]]
 name = "foch-eu4-gnn"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1464,7 +1463,7 @@ dependencies = [
 
 [[package]]
 name = "foch-eu4-state"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "foch-eu4-gnn",
  "foch-runtime",
@@ -1486,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "foch-lsp"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "blake3",
  "foch",
@@ -1514,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "foch-plugin-peace"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "foch-plugin-sdk",
  "foch-runtime",
@@ -1536,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "foch-plugin-sdk"
-version = "0.0.1"
+version = "0.0.3"
 
 [[package]]
 name = "foch-plugin-trade-blackhole"
@@ -1550,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "foch-runtime"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "foch",
  "foch-plugin-sdk",
@@ -1564,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "foch-runtime-host"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "cc",
  "foch",
@@ -1578,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "foch-test"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "foch",
  "foch-annotation",

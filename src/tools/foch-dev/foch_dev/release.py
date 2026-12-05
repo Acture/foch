@@ -67,6 +67,7 @@ from .contracts import (
 	INSTALLED_CRATE,
 	CargoPackage,
 	cargo_metadata,
+	publish_order,
 	publishable_closure_problems,
 	published_crates,
 )
@@ -249,7 +250,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 	unpublished_parser: argparse.ArgumentParser = commands.add_parser(
 		"unpublished",
 		help="Print the published crates whose version crates.io lacks, one per "
-		"line; read-only",
+		"line, in the order a release publishes them; read-only",
 	)
 	unpublished_parser.add_argument("--repo", type=Path)
 	unpublished_parser.add_argument(
@@ -640,6 +641,10 @@ def unpublished_crates(
 	suffices: the preflight refused any crates.io variant of the version, and
 	cargo refuses to publish a version that exists. A registry error raises.
 
+	The order is the publish order: a crate comes after every workspace crate
+	it depends on, so crates.io holds each dependency before the crate that
+	needs it. `cargo publish` uploads the crates in the order it is given.
+
 	Trusted Publishing cannot create a crate, so unless `allow_new` (a publish
 	with an API token) it raises when crates.io has no crate of one of them at
 	all, before the release job uploads any. A crate crates.io has must be
@@ -648,7 +653,7 @@ def unpublished_crates(
 	versions: dict[str, str] = {
 		package["name"]: package["version"] for package in packages
 	}
-	published: tuple[str, ...] = published_crates(packages)
+	published: tuple[str, ...] = publish_order(packages)
 	indexes: dict[str, tuple[IndexEntry, ...] | None] = {
 		name: crate_index(services, name) for name in published
 	}
@@ -696,7 +701,8 @@ def check_closure(packages: list[CargoPackage]) -> CheckResult:
 			check,
 			Status.PASS,
 			f"{', '.join(published_crates(packages))} pin every path dependency at "
-			"its package's exact version",
+			"its package's exact version; publish order: "
+			f"{' -> '.join(publish_order(packages))}",
 		)
 	return CheckResult(
 		check,

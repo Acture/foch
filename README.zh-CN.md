@@ -1,4 +1,4 @@
-![Foch — Safe EU4 Modding Runtime & Playset Merger](docs/assets/foch-hero.png)
+![Foch — 隔离插件运行层与 EU4 语义 Mod 工具链](docs/assets/foch-social-preview-1280x640.png)
 
 # Foch
 
@@ -88,9 +88,7 @@ Foch 在 [`registry.toml`](./src/packages/foch/src/plugin/registry.toml) 中内�
 
 除兼容传统上游 DLL 外，Foch 还提供带 ABI 校验的原生插件 SDK（[`foch-plugin-sdk`](./src/packages/foch-plugin-sdk)）、类型化 EU4 `1.37.5` 数据平面（[`foch-runtime`](./src/packages/foch-runtime/README.md)）以及独立的 Windows x64 `VERSION.dll` 代理宿主（[`foch-runtime-host`](./src/packages/foch-runtime-host/README.md)）：
 
-- **动态贸易黑洞（Dynamic Trade Blackhole）**（[`plugins/eu4-dynamic-trade-blackhole`](./plugins/eu4-dynamic-trade-blackhole/README.md) / `Acture/eu4-dynamic-trade-blackhole`）：在每月经济结算钩子中让 EU4 贸易拓扑动态演化——贸易路线随财富梯度自动关停与重开，高购买力节点自然涌现为“贸易黑洞”，并为中转节点与产地节点发放过路费（transit fee）与产地分成（source bounty），且完全不修改 `common/tradenodes`（与各类贸易 Mod 零冲突）。
-- **独立原生玩法插件**（如 **Tribute Adjust** 朝贡调整、**Bilateral Peace** 双边和平等）：可直接通过 `foch plugin install <owner/repo>` 从 GitHub Release 安装，或用 `foch plugin import <DIR>` 导入本地解压包。
-- **定向协定（Directed Pacts）**（[`plugins/eu4-directed-pacts`](./plugins/eu4-directed-pacts/README.md)）：仓库内建的定向攻防协定领域库与只读战争名册探测夹具（`dev.foch.directed-pacts.roster-probe`）；由于原生参战桥接与存档绑定尚未接通，其常规玩法 DLL 当前默认拒绝激活（`reason 201`）。
+基于该运行层构建的玩法插件均以独立产品发布，拥有各自的仓库、发行版与创意工坊物品；当前清单、安装命令与真实状态见 [`docs/plugins.md`](./docs/plugins.md)。
 
 > [!NOTE]
 > **Windows 宿主 DLL 说明：** 执行 `foch plugin launch`（及 `foch test --with-plugins`）需要 `foch.exe` 同目录下存在 Windows x64 宿主 DLL（源码编译产物为 `foch_runtime_host.dll`，可选 Windows 宿主包解压后为 `foch_runtime.dll`），或通过 `--host-dll <DLL>` 显式指定。宿主编译与校验命令见 [`src/packages/foch-runtime-host/README.md`](./src/packages/foch-runtime-host/README.md)。
@@ -213,14 +211,14 @@ foch test ./my-mod --out ./test-results --timeout 300
 
 | 软件包 / 目录 | 版本 | 职责 |
 | --- | --- | --- |
-| [`src/apps/foch-cli`](./src/apps/foch-cli/README.md) | `0.0.2` | `foch` 命令行程序、三标签页中英双语终端界面（`启动与插件`、`合并审阅`、`网络与设置`）、交互式冲突审阅器，以及仅用于测试的合并质量验收套件。 |
-| [`src/apps/foch-desktop`](./src/apps/foch-desktop/README.md) | `0.0.2` | 直接链接 `foch` 与 `foch-runtime` 的 Tauri + React 四标签页中英双语桌面应用（`启动与运行`、`插件`、`合并与冲突`、`设置`），提供原生插件管理、Schema 驱动的 `[config.*]` 参数控件、隔离的 EU4 启动、合并审阅与空文件夹导出。 |
-| [`src/packages/foch`](./src/packages/foch) | `0.0.2` | 核心 Rust 库：EU4 播放集与输入解析、内嵌 CWT 规则引擎、跨 Mod 语义索引、确定性合并内核，以及原生 DLL 插件管理（`foch::plugin`）。 |
-| [`src/packages/foch-runtime`](./src/packages/foch-runtime/README.md) | `0.0.2` | 类型化 EU4 `1.37.5` 数据平面、离线 PE 宿主/插件导出表校验器、钩子序言规划器，以及隔离的进程外游戏运行器（`RuntimeLayer`）。 |
-| [`src/packages/foch-runtime-host`](./src/packages/foch-runtime-host/README.md) | `0.0.2` | 独立的 Windows x64 `cdylib`（`foch_runtime_host.dll` / `foch_runtime.dll`），实现 `VERSION.dll` 代理转发与 Foch 原生插件宿主 ABI。 |
-| [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk) | `0.0.1` | 原生 EU4 插件构建所依赖的 C-ABI 契约（`FochHostApi`、`foch_plugin_get_api`）与共享辅助类型。 |
-| [`src/packages/foch-test`](./src/packages/foch-test) 与 [`foch-annotation`](./src/packages/foch-annotation) | `0.0.2` | 注释注解解析器（`#test`、`#skip`、`#ignore`、`#xfail`、`#mark`、`#parametrize`）、测试局规划器、测试层编译器、离线解释器与日志判定器。 |
-| [`src/packages/foch-lsp`](./src/packages/foch-lsp) 与 [`src/apps/vscode-foch`](./src/apps/vscode-foch) | `0.0.2` / `0.1.0` | 链接进 `foch lsp` 的语言服务器库及其配套 VS Code 扩展。 |
+| [`src/apps/foch-cli`](./src/apps/foch-cli/README.md) | `0.0.3` | `foch` 命令行程序、三标签页中英双语终端界面（`启动与插件`、`合并审阅`、`网络与设置`）、交互式冲突审阅器，以及仅用于测试的合并质量验收套件。 |
+| [`src/apps/foch-desktop`](./src/apps/foch-desktop/README.md) | `0.0.3` | 直接链接 `foch` 与 `foch-runtime` 的 Tauri + React 四标签页中英双语桌面应用（`启动与运行`、`插件`、`合并与冲突`、`设置`），提供原生插件管理、Schema 驱动的 `[config.*]` 参数控件、隔离的 EU4 启动、合并审阅与空文件夹导出。 |
+| [`src/packages/foch`](./src/packages/foch) | `0.0.3` | 核心 Rust 库：EU4 播放集与输入解析、内嵌 CWT 规则引擎、跨 Mod 语义索引、确定性合并内核，以及原生 DLL 插件管理（`foch::plugin`）。 |
+| [`src/packages/foch-runtime`](./src/packages/foch-runtime/README.md) | `0.0.3` | 类型化 EU4 `1.37.5` 数据平面、离线 PE 宿主/插件导出表校验器、钩子序言规划器，以及隔离的进程外游戏运行器（`RuntimeLayer`）。 |
+| [`src/packages/foch-runtime-host`](./src/packages/foch-runtime-host/README.md) | `0.0.3` | 独立的 Windows x64 `cdylib`（`foch_runtime_host.dll` / `foch_runtime.dll`），实现 `VERSION.dll` 代理转发与 Foch 原生插件宿主 ABI。 |
+| [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk) | `0.0.3` | 原生 EU4 插件构建所依赖的 C-ABI 契约（`FochHostApi`、`foch_plugin_get_api`）与共享辅助类型。唯一采用 `MIT OR Apache-2.0` 的 Foch crate。 |
+| [`src/packages/foch-test`](./src/packages/foch-test) 与 [`foch-annotation`](./src/packages/foch-annotation) | `0.0.3` | 注释注解解析器（`#test`、`#skip`、`#ignore`、`#xfail`、`#mark`、`#parametrize`）、测试局规划器、测试层编译器、离线解释器与日志判定器。 |
+| [`src/packages/foch-lsp`](./src/packages/foch-lsp) 与 [`src/apps/vscode-foch`](./src/apps/vscode-foch) | `0.0.3` / `0.1.0` | 链接进 `foch lsp` 的语言服务器库及其配套 VS Code 扩展。 |
 | [`src/packages/tree-sitter-paradox`](./src/packages/tree-sitter-paradox) | `0.3.0` | 独立版本化的 Paradox Clausewitz 脚本 Tree-sitter 语法包。 |
 | [`src/tools/eu4-analysis`](./src/tools/eu4-analysis/README.md) 与 [`src/tools/foch-dev`](./src/tools/foch-dev/README.md) | 内部工具 | 离线 PE Token 表与 Ghidra EU4 可执行文件分析工具（`eu4-analysis`）与仓库维护/打包校验工具（`foch-dev`）。 |
 
@@ -243,7 +241,7 @@ Foch 严格区分“已验证的能力”与“尚未建立的保证”，绝不
    - 导出只把一次已完成的分析写入新建或空文件夹；目标目录非空，或路径与源 Mod / 游戏目录重叠时会被拒绝且不改动原文件。逐单元交互式冲突解决、覆盖非空输出目录，以及持久化交互式 `MergeSession` API 仍属后续计划。此外 `foch-desktop` 尚未随常规 CLI 发行渠道分发二进制包（当前需从源码运行），且原生启动 EU4 需要 Windows x64（`win32-x64`）与 `foch-runtime-host`。
 4. **可选的 Windows 插件宿主（`foch-runtime-host`）与插件验证边界：**
    - 常规 CLI 安装渠道仅安装 `foch`，默认不附带 `foch_runtime.dll`。在 Windows x64 上运行 `foch plugin launch` 或 `foch test --with-plugins` 时，需从源码编译 `foch-runtime-host` 或将可选的 `foch-runtime-host-VERSION-win32-x64.zip` 解压至 `foch.exe` 同目录。
-   - 宿主成功加载 DLL 或通过离线 PE 导出表检查，并不自动证明插件在游戏内的玩法逻辑无误；每个插件会独立汇报 `active`、`refused` 或 `failed` 状态。其中 `eu4-dynamic-trade-blackhole` 已通过真实游戏 800 天端到端会话验证，而 `eu4-directed-pacts` 目前默认拒绝常规玩法激活（`reason 201`），仅提供离线协定库与只读战争名册探测夹具。
+   - 宿主成功加载 DLL 或通过离线 PE 导出表检查，并不自动证明插件在游戏内的玩法逻辑无误；每个插件会独立汇报 `active`、`refused` 或 `failed` 状态。各插件已验证与被拒绝的具体状态见 [`docs/plugins.md`](./docs/plugins.md)。
 5. **已知 Alpha 限制：**
    - `0.0.2` 发行版包含 `rustls 0.23.40`，涉及中等严重度安全通告 [`GHSA-2mjx-qc3c-rqvc`](https://github.com/rustls/rustls/security/advisories/GHSA-2mjx-qc3c-rqvc)（仅影响网络操作，离线检查与合并流程不使用 TLS）。
    - 关于 windows-1252 双字节汉化转义字节保留、仅大小写不同的路径冲突、大型全盘转换 Mod（`replace_path`）冷启动耗时以及 Windows 终端 TUI 的注意事项，请参阅 [`docs/known-issues.md`](./docs/known-issues.md)。
@@ -304,4 +302,4 @@ bun run --cwd src/apps/vscode-foch smoke
 
 ## 许可证（License）
 
-Foch 自身代码采用 AGPL-3.0-only 许可（[LICENSE](./LICENSE)）。`foch` 核心库以及所有分发的 `foch` 程序还包含改编自 Mergiraf 的代码（GPL-3.0-only，[LICENSE-MERGIRAF.txt](./LICENSE-MERGIRAF.txt)）并内嵌了由 CWTools EU4 配置编译而成的规则包（MIT），因此两者按 `AGPL-3.0-only AND GPL-3.0-only AND MIT` 组合许可分发；`foch-cli` 及其内部库 `foch-annotation`、`foch-lsp`、`foch-runner` 与 `foch-test` 的自身源码为 AGPL-3.0-only。各程序静态链接的第三方 Rust crate 遵循其各自许可证，详见 [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt) 与 [NOTICE.md](./NOTICE.md)。
+Foch 自身代码采用 AGPL-3.0-only 许可（[LICENSE](./LICENSE)）。`foch` 核心库以及所有分发的 `foch` 程序还包含改编自 Mergiraf 的代码（GPL-3.0-only，[LICENSE-MERGIRAF.txt](./LICENSE-MERGIRAF.txt)）并内嵌了由 CWTools EU4 配置编译而成的规则包（MIT），因此两者按 `AGPL-3.0-only AND GPL-3.0-only AND MIT` 组合许可分发；`foch-cli` 及其内部库 `foch-annotation`、`foch-lsp`、`foch-runtime` 与 `foch-test` 的自身源码为 AGPL-3.0-only。唯一的例外是原生插件 ABI 契约 [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk/README.md)：它不含任何引擎代码，因此采用 `MIT OR Apache-2.0`；使用它的宿主、CLI 与桌面端仍为 AGPL-3.0-only。各程序静态链接的第三方 Rust crate 遵循其各自许可证，详见 [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt) 与 [NOTICE.md](./NOTICE.md)。

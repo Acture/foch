@@ -6,13 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Typed EU4 game services and the out-of-process Foch test runner"
-readme = "../../apps/foch-cli/README.md"
+description = "Typed EU4 1.37.5 data-plane services, native host mechanics and the out-of-process Foch test runner"
+keywords = ["paradox", "eu4", "modding", "plugin", "runtime"]
+categories = ["development-tools", "game-development"]
+# The crate's own page: the runtime library a native plugin builds against.
+readme = "README.md"
 # The published crate carries its sources and license texts only; the
 # loader fixtures and tests stay in the repository.
 include = [
 	"/profiles/**",
 	"/src/**",
+	"/README.md",
 	"/LICENSE",
 	"/LICENSE-MERGIRAF.txt",
 	"/NOTICE.md",
@@ -31,7 +35,7 @@ runner = ["dep:foch", "dep:foch-test"]
 test-support = []
 
 [dependencies]
-foch-plugin-sdk = { path = "../foch-plugin-sdk", version = "=0.0.1" }
+foch-plugin-sdk.workspace = true
 foch = { workspace = true, optional = true }
 foch-test = { workspace = true, optional = true }
 serde.workspace = true

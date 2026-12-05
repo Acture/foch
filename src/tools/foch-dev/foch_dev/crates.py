@@ -52,6 +52,14 @@ LICENSE_FILES: frozenset[str] = frozenset(
 )
 # The registry page of every published crate, and the PyPI project's.
 PACKAGE_README: Path = Path("src/apps/foch-cli/README.md")
+# The plugin SDK carries its own readme and its own permissive license texts,
+# so it does not follow the crates that link the engine's AGPL code.
+SDK_PACKAGE: str = "foch-plugin-sdk"
+SDK_DIR: Path = Path("src/packages/foch-plugin-sdk")
+# The runtime a native plugin builds against carries its own readme too: its
+# crates.io page describes the data plane, not the command line program.
+RUNTIME_PACKAGE: str = "foch-runtime"
+RUNTIME_DIR: Path = Path("src/packages/foch-runtime")
 
 
 @dataclass(frozen=True)
@@ -69,11 +77,14 @@ class CrateLayout:
 	`copies` maps files the crate must carry to the repository file each must
 	equal byte for byte. The crates' license texts are symlinks to the root
 	ones, which a checkout without symlink support turns into a line of text.
+	`forbidden` names whole files the crate must not carry, which a prefix
+	cannot express: `LICENSE` would also exclude `LICENSE-MIT`.
 	"""
 
 	required: frozenset[str]
 	forbidden_prefixes: tuple[str, ...]
 	copies: Mapping[str, Path] = field(default_factory=dict)
+	forbidden: frozenset[str] = frozenset()
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -117,6 +128,21 @@ def crate_layouts(
 		),
 		INSTALLED_CRATE: CrateLayout(
 			frozenset({"Cargo.lock", "src/main.rs"}), ("tests/",), copies
+		),
+		SDK_PACKAGE: CrateLayout(
+			frozenset({"src/lib.rs", "include/foch_plugin.h"}),
+			("tests/",),
+			{
+				"README.md": repo_root / SDK_DIR / "README.md",
+				"LICENSE-MIT": repo_root / SDK_DIR / "LICENSE-MIT",
+				"LICENSE-APACHE": repo_root / SDK_DIR / "LICENSE-APACHE",
+			},
+			frozenset({"LICENSE", "LICENSE-MERGIRAF.txt", "NOTICE.md"}),
+		),
+		RUNTIME_PACKAGE: CrateLayout(
+			frozenset({"src/lib.rs"}),
+			("tests/",),
+			{**copies, "README.md": repo_root / RUNTIME_DIR / "README.md"},
 		),
 	}
 	library: CrateLayout = CrateLayout(frozenset({"src/lib.rs"}), ("tests/",), copies)
@@ -199,7 +225,9 @@ def verify_crate(archive: Path, root: str, layout: CrateLayout | None) -> None:
 	required: frozenset[str] = layout.required | layout.copies.keys()
 	missing: list[str] = sorted(path for path in required if path not in files)
 	forbidden: list[str] = sorted(
-		path for path in files if path.startswith(layout.forbidden_prefixes)
+		path
+		for path in files
+		if path.startswith(layout.forbidden_prefixes) or path in layout.forbidden
 	)
 	differing: list[str] = sorted(
 		path

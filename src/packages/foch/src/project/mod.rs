@@ -2300,10 +2300,10 @@ handler = "last_writer"
 		let source = format!(
 			r#"
 [[plugins]]
-id = "dev.foch.eu4-dynamic-trade-blackhole"
+id = "Acture/eu4-dynamic-trade-blackhole"
 repo = "Acture/eu4-dynamic-trade-blackhole"
 game_versions = "=1.37.5"
-min_version = "0.1.0"
+min_version = "0.0.1"
 sha256 = "{digest}"
 "#
 		);
@@ -2311,14 +2311,14 @@ sha256 = "{digest}"
 		assert!(config.project.is_none());
 		assert_eq!(config.plugins.len(), 1);
 		let plugin = &config.plugins[0];
-		assert_eq!(plugin.id, "dev.foch.eu4-dynamic-trade-blackhole");
+		assert_eq!(plugin.id, "Acture/eu4-dynamic-trade-blackhole");
 		assert_eq!(
 			plugin.repo.as_deref(),
 			Some("Acture/eu4-dynamic-trade-blackhole")
 		);
 		assert_eq!(plugin.game, "eu4");
 		assert!(plugin.required);
-		assert_eq!(plugin.min_version.as_deref(), Some("0.1.0"));
+		assert_eq!(plugin.min_version.as_deref(), Some("0.0.1"));
 		assert_eq!(plugin.sha256.as_deref(), Some(digest.as_str()));
 		let encoded = toml::to_string(&config).expect("serialize");
 		assert!(!encoded.contains("[project]"));

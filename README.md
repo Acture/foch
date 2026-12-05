@@ -1,4 +1,4 @@
-![Foch — Safe EU4 Modding Runtime & Playset Merger](docs/assets/foch-hero.png)
+![Foch — Isolated plugin runtime and semantic mod toolchain for EU4](docs/assets/foch-social-preview-1280x640.png)
 
 # Foch
 
@@ -86,9 +86,7 @@ You can install any individual entry by its ID or `owner/repo`, or install all r
 
 Beyond legacy adapters, Foch provides an ABI-checked native plugin SDK ([`foch-plugin-sdk`](./src/packages/foch-plugin-sdk)), a typed EU4 `1.37.5` data plane ([`foch-runtime`](./src/packages/foch-runtime/README.md)), and an isolated Windows x64 `VERSION.dll` proxy host ([`foch-runtime-host`](./src/packages/foch-runtime-host/README.md)):
 
-- **Dynamic Trade Blackhole** ([`plugins/eu4-dynamic-trade-blackhole`](./plugins/eu4-dynamic-trade-blackhole/README.md) / `Acture/eu4-dynamic-trade-blackhole`): Makes EU4's trade topology dynamic on the monthly economy tick—routes close and reopen along wealth gradients, emergent trade black holes form where purchasing power lives, and transit/producer nodes earn role fees without touching `common/tradenodes`.
-- **Standalone Native Gameplay Plugins** (such as **Tribute Adjust** and **Bilateral Peace**): Install directly from GitHub releases via `foch plugin install <owner/repo>` or import locally unpacked packages via `foch plugin import <DIR>`.
-- **Directed Pacts** ([`plugins/eu4-directed-pacts`](./plugins/eu4-directed-pacts/README.md)): In-tree pact domain model and read-only war-roster diagnostic probe fixture (`dev.foch.directed-pacts.roster-probe`); its normal gameplay DLL currently refuses activation (`reason 201`) while native war-entry and save-binding bridges are unfinished.
+Gameplay plugins built on this runtime ship as separate products with their own repositories, releases, and Workshop items; the current list, install commands, and honest status live in [`docs/plugins.md`](./docs/plugins.md).
 
 > [!NOTE]
 > **Windows Host DLL Requirement:** `foch plugin launch` (and `foch test --with-plugins`) requires the Windows x64 host DLL beside `foch.exe` (`foch_runtime_host.dll` in a source build, or `foch_runtime.dll` from the optional `foch-runtime-host` Windows bundle), or an explicit `--host-dll <DLL>`. See [`src/packages/foch-runtime-host/README.md`](./src/packages/foch-runtime-host/README.md) for host build and bundle verification commands.
@@ -211,14 +209,14 @@ The root `Cargo.toml` is a virtual Cargo workspace alongside Bun packages for th
 
 | Package / Directory | Version | Role |
 | --- | --- | --- |
-| [`src/apps/foch-cli`](./src/apps/foch-cli/README.md) | `0.0.2` | The `foch` CLI executable, 3-tab bilingual TUI (`Launch & Plugins`, `Merge Review`, `Network & Settings`), conflict reviewer, and test-only merge-quality acceptance harness. |
-| [`src/apps/foch-desktop`](./src/apps/foch-desktop/README.md) | `0.0.2` | Tauri + React 4-tab bilingual (`简体中文` / `English`) desktop app (`Play & Launch`, `Plugins`, `Merge & Conflicts`, `Settings`) linked directly to `foch` and `foch-runtime` for native plugin management, schema-driven `[config.*]` controls, isolated EU4 launch, merge review, and empty-folder export. |
-| [`src/packages/foch`](./src/packages/foch) | `0.0.2` | Core Rust library: EU4 playset & input resolution, embedded CWT schema engine, semantic index, deterministic merge kernel, and native DLL plugin management (`foch::plugin`). |
-| [`src/packages/foch-runtime`](./src/packages/foch-runtime/README.md) | `0.0.2` | Typed EU4 `1.37.5` data plane, offline PE host/plugin export validator, hook prologue planner, and isolated out-of-process game runner (`RuntimeLayer`). |
-| [`src/packages/foch-runtime-host`](./src/packages/foch-runtime-host/README.md) | `0.0.2` | Independent Windows x64 `cdylib` (`foch_runtime_host.dll` / `foch_runtime.dll`) implementing the `VERSION.dll` proxy and Foch native plugin host ABI. |
-| [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk) | `0.0.1` | C-ABI contract (`FochHostApi`, `foch_plugin_get_api`) and shared helpers that native EU4 plugins build against. |
-| [`src/packages/foch-test`](./src/packages/foch-test) & [`foch-annotation`](./src/packages/foch-annotation) | `0.0.2` | Comment annotation parser (`#test`, `#skip`, `#ignore`, `#xfail`, `#mark`, `#parametrize`), session planner, test-layer compiler, offline interpreter, and log judge. |
-| [`src/packages/foch-lsp`](./src/packages/foch-lsp) & [`src/apps/vscode-foch`](./src/apps/vscode-foch) | `0.0.2` / `0.1.0` | Language Server library linked into `foch lsp` and the companion VS Code extension. |
+| [`src/apps/foch-cli`](./src/apps/foch-cli/README.md) | `0.0.3` | The `foch` CLI executable, 3-tab bilingual TUI (`Launch & Plugins`, `Merge Review`, `Network & Settings`), conflict reviewer, and test-only merge-quality acceptance harness. |
+| [`src/apps/foch-desktop`](./src/apps/foch-desktop/README.md) | `0.0.3` | Tauri + React 4-tab bilingual (`简体中文` / `English`) desktop app (`Play & Launch`, `Plugins`, `Merge & Conflicts`, `Settings`) linked directly to `foch` and `foch-runtime` for native plugin management, schema-driven `[config.*]` controls, isolated EU4 launch, merge review, and empty-folder export. |
+| [`src/packages/foch`](./src/packages/foch) | `0.0.3` | Core Rust library: EU4 playset & input resolution, embedded CWT schema engine, semantic index, deterministic merge kernel, and native DLL plugin management (`foch::plugin`). |
+| [`src/packages/foch-runtime`](./src/packages/foch-runtime/README.md) | `0.0.3` | Typed EU4 `1.37.5` data plane, offline PE host/plugin export validator, hook prologue planner, and isolated out-of-process game runner (`RuntimeLayer`). |
+| [`src/packages/foch-runtime-host`](./src/packages/foch-runtime-host/README.md) | `0.0.3` | Independent Windows x64 `cdylib` (`foch_runtime_host.dll` / `foch_runtime.dll`) implementing the `VERSION.dll` proxy and Foch native plugin host ABI. |
+| [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk) | `0.0.3` | C-ABI contract (`FochHostApi`, `foch_plugin_get_api`) and shared helpers that native EU4 plugins build against. The only Foch crate under `MIT OR Apache-2.0`. |
+| [`src/packages/foch-test`](./src/packages/foch-test) & [`foch-annotation`](./src/packages/foch-annotation) | `0.0.3` | Comment annotation parser (`#test`, `#skip`, `#ignore`, `#xfail`, `#mark`, `#parametrize`), session planner, test-layer compiler, offline interpreter, and log judge. |
+| [`src/packages/foch-lsp`](./src/packages/foch-lsp) & [`src/apps/vscode-foch`](./src/apps/vscode-foch) | `0.0.3` / `0.1.0` | Language Server library linked into `foch lsp` and the companion VS Code extension. |
 | [`src/packages/tree-sitter-paradox`](./src/packages/tree-sitter-paradox) | `0.3.0` | Independently versioned Tree-sitter grammar for Paradox Clausewitz script. |
 | [`src/tools/eu4-analysis`](./src/tools/eu4-analysis/README.md) & [`src/tools/foch-dev`](./src/tools/foch-dev/README.md) | internal | Offline PE token-table & Ghidra-based EU4 binary analysis (`eu4-analysis`) and workspace verification/packaging tools (`foch-dev`). |
 
@@ -241,7 +239,7 @@ Foch documents its exact verified capabilities and limits without overclaiming. 
    - Export writes one finished analysis into a new or empty folder and refuses a non-empty directory or any path that overlaps a source mod or the game installation. Interactive per-unit conflict resolution, non-empty target replacement, and a durable interactive `MergeSession` API remain deferred. `foch-desktop` is not yet distributed in standard CLI release channels (run from source), and native EU4 launch requires Windows x64 (`win32-x64`) with `foch-runtime-host`.
 4. **Optional Windows Plugin Host (`foch-runtime-host`) & Plugin Verification:**
    - Standard CLI installation channels install `foch` only; they do not bundle `foch_runtime.dll`. To run `foch plugin launch` or `foch test --with-plugins` on Windows x64, build `foch-runtime-host` from source or extract the optional `foch-runtime-host-VERSION-win32-x64.zip` bundle beside `foch.exe`.
-   - Loading a DLL in the host or passing PE export validation does not by itself prove in-game gameplay correctness; each plugin reports its own `active` / `refused` / `failed` state. In particular, `eu4-dynamic-trade-blackhole` is verified end-to-end in 800-day real game sessions, whereas `eu4-directed-pacts` refuses normal gameplay activation (`reason 201`) and provides only an offline pact library and a read-only war-roster diagnostic probe.
+   - Loading a DLL in the host or passing PE export validation does not by itself prove in-game gameplay correctness; each plugin reports its own `active` / `refused` / `failed` state. Per-plugin verified and refused status is listed in [`docs/plugins.md`](./docs/plugins.md).
 5. **Known Alpha Issues:**
    - Release `0.0.2` includes `rustls 0.23.40`, which carries moderate advisory [`GHSA-2mjx-qc3c-rqvc`](https://github.com/rustls/rustls/security/advisories/GHSA-2mjx-qc3c-rqvc) for network operations (offline merge/check workflows do not use TLS).
    - See [`docs/known-issues.md`](./docs/known-issues.md) for details on windows-1252 CJK escape byte preservation, case-only path collisions, total-conversion `replace_path` cold-run timings, and Windows TUI notes.
@@ -302,4 +300,4 @@ bun run --cwd src/apps/vscode-foch smoke
 
 ## License
 
-Foch's own code is AGPL-3.0-only ([LICENSE](./LICENSE)). The `foch` library, and every distributed `foch` program, also contains an adaptation of Mergiraf (GPL-3.0-only, [LICENSE-MERGIRAF.txt](./LICENSE-MERGIRAF.txt)) and embeds a rule pack compiled from the CWTools EU4 config (MIT), so both are distributed as `AGPL-3.0-only AND GPL-3.0-only AND MIT`; the own source of `foch-cli` and of its internal libraries `foch-annotation`, `foch-lsp`, `foch-runner` and `foch-test` is AGPL-3.0-only. Each program also statically links Rust crates under their own licenses, given in [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt). See [NOTICE.md](./NOTICE.md).
+Foch's own code is AGPL-3.0-only ([LICENSE](./LICENSE)). The `foch` library, and every distributed `foch` program, also contains an adaptation of Mergiraf (GPL-3.0-only, [LICENSE-MERGIRAF.txt](./LICENSE-MERGIRAF.txt)) and embeds a rule pack compiled from the CWTools EU4 config (MIT), so both are distributed as `AGPL-3.0-only AND GPL-3.0-only AND MIT`; the own source of `foch-cli` and of its internal libraries `foch-annotation`, `foch-lsp`, `foch-runtime` and `foch-test` is AGPL-3.0-only. The one exception is [`src/packages/foch-plugin-sdk`](./src/packages/foch-plugin-sdk/README.md), the native plugin ABI contract, which is `MIT OR Apache-2.0` because it carries no engine code; the host, the CLI and the desktop application that use it stay AGPL-3.0-only. Each program also statically links Rust crates under their own licenses, given in [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt). See [NOTICE.md](./NOTICE.md).
