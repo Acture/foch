@@ -434,9 +434,9 @@ jobs:
         run: python -m pip install uv==0.12.17
 
       # The published crates are foch-cli and every workspace crate it builds
-      # from, as foch-dev derives them from `cargo metadata`: foch-plugin-sdk,
-      # foch, foch-annotation, foch-lsp, foch-test, foch-runtime and foch-cli,
-      # in the order `release unpublished` prints them. Multi-package
+      # from, as foch-dev derives them from `cargo metadata`: foch,
+      # foch-plugin-sdk, foch-annotation, foch-lsp, foch-test, foch-runtime and
+      # foch-cli, in the order `release unpublished` prints them. Multi-package
       # publishing is not atomic, so a re-run selects only the crates crates.io
       # lacks at their version. The OIDC token cannot create a crate, so the
       # selection fails before any upload when crates.io has no crate of one

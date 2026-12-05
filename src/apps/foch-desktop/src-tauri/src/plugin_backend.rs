@@ -157,6 +157,7 @@ pub(crate) fn load_overview(
 		&workspace.selections_path,
 		&declared,
 		game.as_ref(),
+		foch_runtime::plan::SUPPORTED_ABI_MAJORS,
 	)
 	.map_err(|error| DesktopError::new("plugin_overview", error.to_string()))?;
 	for entry in &overview.plugins {
@@ -364,8 +365,13 @@ pub(crate) fn launch_plugins(
 	let selected = selections.for_playset(&context.name).to_selections();
 	let store = foch::plugin::paths::checked_store_root(&workspace.data_root)
 		.map_err(|error| DesktopError::new("plugin_launch", error.to_string()))?;
-	let deployment = foch::plugin::deployment::resolve(&game, &store, &selected)
-		.map_err(|error| DesktopError::new("plugin_launch", error))?;
+	let deployment = foch::plugin::deployment::resolve(
+		&game,
+		foch_runtime::plan::SUPPORTED_ABI_MAJORS,
+		&store,
+		&selected,
+	)
+	.map_err(|error| DesktopError::new("plugin_launch", error))?;
 	let host = foch_runtime::host::resolve(&workspace.host_dir, None)
 		.map_err(|error| DesktopError::new("plugin_launch", error.to_string()))?;
 	let host_bytes = foch_runtime::host::read(&host)
@@ -488,9 +494,10 @@ pub(crate) fn launch_plugins_for_player(
 }
 
 pub(crate) fn launch_status(run_dir: &Path) -> Result<DesktopLaunchStatus, DesktopError> {
-	let plan = foch::plugin::deployment::read_plan(run_dir)
+	let host_abi = foch_runtime::plan::SUPPORTED_ABI_MAJORS;
+	let plan = foch::plugin::deployment::read_plan(run_dir, host_abi)
 		.map_err(|error| DesktopError::new("plugin_status", error.to_string()))?;
-	let states = foch::plugin::deployment::states(&plan, run_dir)
+	let states = foch::plugin::deployment::states(&plan, run_dir, host_abi)
 		.map_err(|error| DesktopError::new("plugin_status", error.to_string()))?;
 	let plugins = states
 		.into_iter()
@@ -1179,7 +1186,9 @@ mod tests {
 			serde_json::from_slice(&fs::read(run_dir.join("foch-host/run.json")).unwrap()).unwrap();
 		assert_eq!(record["prepared_only"], true);
 		assert!(record["pid"].is_null());
-		let plan = foch::plugin::deployment::read_plan(&run_dir).unwrap();
+		let plan =
+			foch::plugin::deployment::read_plan(&run_dir, foch_runtime::plan::SUPPORTED_ABI_MAJORS)
+				.unwrap();
 		let events = run_dir.join("foch-host/events.jsonl");
 		fs::write(
 			&events,

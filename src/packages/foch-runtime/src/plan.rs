@@ -9,6 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const FORMAT: u32 = 1;
 
+/// The native ABI majors this host loads: the plugin SDK's. [`parse`]
+/// refuses any other major before a plugin loads, and the host checks each
+/// plugin's API table again. Code that stages this host passes the same set to
+/// `foch::plugin` planning so previews and launches refuse what it would.
+pub const SUPPORTED_ABI_MAJORS: &[u32] = &[foch_plugin_sdk::ABI_MAJOR];
+
 /// Where the plan lives, relative to the host DLL's directory.
 pub const PLAN_FILE: &str = "foch-host\\plan.json";
 
@@ -176,7 +182,11 @@ pub fn parse(text: &str) -> Result<Plan, String> {
 			));
 		}
 		phase = plugin.phase;
-		if plugin.kind == Kind::Native && plugin.abi_major != Some(foch_plugin_sdk::ABI_MAJOR) {
+		if plugin.kind == Kind::Native
+			&& !plugin
+				.abi_major
+				.is_some_and(|abi| SUPPORTED_ABI_MAJORS.contains(&abi))
+		{
 			return Err(format!(
 				"{}: unsupported or missing native ABI major",
 				plugin.id
@@ -346,6 +356,23 @@ mod tests {
 		assert!(parse(&text).is_err(), "unbounded legacy poll");
 		let text = modify(|v| v["plugins"][0]["status"]["values"][0]["state"] = "healthy".into());
 		assert!(parse(&text).is_err(), "unknown state name");
+	}
+
+	#[test]
+	fn native_entries_need_a_major_this_host_loads_and_legacy_entries_need_none() {
+		for &abi in SUPPORTED_ABI_MAJORS {
+			let text = modify(|v| v["plugins"][1]["abi_major"] = abi.into());
+			assert!(parse(&text).is_ok(), "refused supported ABI {abi}");
+		}
+		let unsupported = SUPPORTED_ABI_MAJORS.iter().max().unwrap() + 1;
+		for abi in [Value::from(unsupported), Value::Null] {
+			let text = modify(|v| v["plugins"][1]["abi_major"] = abi.clone());
+			assert!(
+				parse(&text).unwrap_err().contains("native ABI major"),
+				"accepted native ABI {abi}"
+			);
+		}
+		assert_eq!(parse(FIXTURE).unwrap().plugins[0].abi_major, None);
 	}
 
 	#[test]

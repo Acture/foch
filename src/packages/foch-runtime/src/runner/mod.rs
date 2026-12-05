@@ -662,8 +662,13 @@ fn stage_host(
 	let store_root = plugin::paths::checked_store_root(&data_root)
 		.map_err(|error| io::Error::other(error.to_string()))?;
 	runtime::ensure_outside_game(&installation.game_root, &data_root)?;
-	let deployment = plugin::deployment::resolve(&game, &store_root, &selected)
-		.map_err(|error| io::Error::other(format!("plugin plan: {error}")))?;
+	let deployment = plugin::deployment::resolve(
+		&game,
+		crate::plan::SUPPORTED_ABI_MAJORS,
+		&store_root,
+		&selected,
+	)
+	.map_err(|error| io::Error::other(format!("plugin plan: {error}")))?;
 	let host_bytes = crate::host::read(&host.host_dll)?;
 	store::create_package_file(&runtime.directory.join("VERSION.dll"), &host_bytes)?;
 	let prepared = deployment
