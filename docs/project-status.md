@@ -147,12 +147,11 @@ are `linux-x64`, `darwin-arm64` and `win32-x64`. Every channel must report the
 release version and its embedded CWT identity. Releases include no EU4 base
 data; build it from an installed game.
 
-The `v0.0.3` candidate is prepared on the branch `release/v0.0.3-prep`:
-the workspace version is `0.0.3`, `foch_dev check` and the read-only release
-preflight pass on it, and a Windows x64 portable archive of the desktop app,
-the CLI and the DLL host is built from it. Nothing is tagged or
-published: the tag, the crates.io upload, the WinGet pull request and the
-announcement remain the maintainer's steps in
+The `v0.0.3` candidate is on `master` and remains untagged and unpublished.
+The workspace version is `0.0.3`. The candidate passes `foch_dev check` and
+the read-only release preflight. Its Windows x64 portable archive bundles
+the desktop app, CLI and DLL host. The tag, the crates.io upload, the
+WinGet pull request and the announcement remain the maintainer's steps in
 [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md).
 
 Published `0.0.2` still ships rustls `0.23.40`, which has the moderate
