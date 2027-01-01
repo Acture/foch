@@ -76,6 +76,8 @@ TEXT_MODE: int = 0o644
 # 1980-01-01T00:00:00Z, the earliest zip timestamp: the mtime of every archive
 # entry unless SOURCE_DATE_EPOCH says otherwise.
 DEFAULT_EPOCH: int = 315532800
+# ZIP stores a seven-bit year offset and two-second ticks (2107-12-31 23:59:58 UTC).
+MAX_ZIP_EPOCH: int = 4354819198
 WHEEL_NAME: re.Pattern[str] = re.compile(
 	r"(?P<name>[^-]+)-(?P<version>[^-]+)-(?P<python>[^-]+)-(?P<abi>[^-]+)"
 	r"-(?P<platform>[^-]+)\.whl"
@@ -362,9 +364,11 @@ def write_tar_gz(entries: Sequence[ArchiveEntry], path: Path, epoch: int) -> Non
 			archive.addfile(info, io.BytesIO(entry.data))
 
 
-def write_zip(entries: Sequence[ArchiveEntry], path: Path, epoch: int) -> None:
-	date_time = time.gmtime(max(epoch, DEFAULT_EPOCH))[:6]
-	with zipfile.ZipFile(path, "w") as archive:
+def write_zip(
+	entries: Sequence[ArchiveEntry], path: Path, epoch: int, *, exclusive: bool = False
+) -> None:
+	date_time = time.gmtime(min(max(epoch, DEFAULT_EPOCH), MAX_ZIP_EPOCH))[:6]
+	with zipfile.ZipFile(path, "x" if exclusive else "w") as archive:
 		for entry in entries:
 			info = zipfile.ZipInfo(entry.name, date_time)
 			info.create_system = 3

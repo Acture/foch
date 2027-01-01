@@ -61,8 +61,14 @@ WINGET_VERSION: str = (
 FOCH_REPOSITORY: str = f"{GITHUB_API}/repos/Acture/foch"
 FOCH_RELEASE: str = f"{FOCH_REPOSITORY}/releases/tags/v0.0.1"
 NOT_FOUND: Response = Response(404, b'{"message": "Not Found"}')
-# The internal libraries foch-cli links; crates.io has none of them yet.
-LIBRARIES: tuple[str, ...] = ("foch-annotation", "foch-lsp", "foch-runner", "foch-test")
+# The SDK is reached through the runtime, never directly from the CLI or core.
+LIBRARIES: dict[str, tuple[str, ...]] = {
+	"foch-annotation": ("foch",),
+	"foch-lsp": ("foch", "foch-annotation"),
+	"foch-plugin-sdk": (),
+	"foch-runtime": ("foch", "foch-test", "foch-plugin-sdk"),
+	"foch-test": ("foch", "foch-annotation"),
+}
 NEW_LIBRARY_INDEXES: dict[str, Response] = {
 	f"{CRATES_INDEX}/fo/ch/{name}": NOT_FOUND for name in LIBRARIES
 }
@@ -177,9 +183,21 @@ def workspace_packages(repo: Path, *, pin: str = "=0.3.0") -> list[CargoPackage]
 			*(
 				path_dependency(name, f"src/packages/{name}", "=0.0.1")
 				for name in LIBRARIES
+				if name != "foch-plugin-sdk"
 			),
 		),
-		*(package(name, f"src/packages/{name}", "0.0.1", foch) for name in LIBRARIES),
+		*(
+			package(
+				name,
+				f"src/packages/{name}",
+				"0.0.1",
+				*(
+					path_dependency(dep, f"src/packages/{dep}", "=0.0.1")
+					for dep in deps
+				),
+			)
+			for name, deps in LIBRARIES.items()
+		),
 		package(
 			"foch",
 			"src/packages/foch",
@@ -570,7 +588,8 @@ class CratesRegistryTests(unittest.TestCase):
 				("foch-annotation:unpublished", Status.PASS),
 				("foch-cli:unpublished", Status.PASS),
 				("foch-lsp:unpublished", Status.PASS),
-				("foch-runner:unpublished", Status.PASS),
+				("foch-plugin-sdk:unpublished", Status.PASS),
+				("foch-runtime:unpublished", Status.PASS),
 				("foch-test:unpublished", Status.FAIL),
 				("foch-test:owner", Status.PASS),
 			],
@@ -585,16 +604,16 @@ class CratesRegistryTests(unittest.TestCase):
 					FOCH_CLI_INDEX: NOT_FOUND,
 					**NEW_LIBRARY_INDEXES,
 					**OWNERS,
-					f"{CRATES_INDEX}/fo/ch/foch-runner": ok(
+					f"{CRATES_INDEX}/fo/ch/foch-runtime": ok(
 						index_body(("9.9.9", False, "f"))
 					),
-					owners_url("foch-runner"): owned_by(
+					owners_url("foch-runtime"): owned_by(
 						"squatter", "github:other:team"
 					),
 				}
 			)
 			results = statuses(crates_checks(context(repo, fetch)))
-		self.assertIs(results["foch-runner:owner"], Status.FAIL)
+		self.assertIs(results["foch-runtime:owner"], Status.FAIL)
 		self.assertIs(results["foch:owner"], Status.PASS)
 
 	def test_unreadable_workspace_metadata_skips_the_crate_checks(self) -> None:
@@ -639,7 +658,35 @@ class UnpublishedCratesTests(unittest.TestCase):
 			missing = unpublished_crates(
 				workspace_packages(repo), services(fetch), allow_new=True
 			)
-		self.assertEqual(missing, ["foch-lsp", "foch-runner", "foch-test", "foch-cli"])
+		self.assertEqual(
+			missing,
+			["foch-plugin-sdk", "foch-lsp", "foch-test", "foch-runtime", "foch-cli"],
+		)
+
+	def test_resume_after_manual_runtime_release_skips_the_published_closure(
+		self,
+	) -> None:
+		with tempfile.TemporaryDirectory() as directory:
+			packages = workspace_packages(write_repo(Path(directory)))
+			routes = {
+				f"{CRATES_INDEX}/{index_path(package['name'])}": ok(
+					index_body(
+						(
+							"0.0.0"
+							if package["name"] in {"foch-lsp", "foch-cli"}
+							else "0.0.1",
+							False,
+							"a",
+						)
+					)
+				)
+				for package in packages
+			}
+			fetch = FakeFetch({**routes, **OWNERS})
+			self.assertEqual(
+				unpublished_crates(packages, services(fetch), allow_new=False),
+				["foch-lsp", "foch-cli"],
+			)
 
 	def test_a_crate_crates_io_lacks_fails_unless_allowed(self) -> None:
 		# The release job's Trusted Publishing token cannot create them, so it
@@ -656,7 +703,7 @@ class UnpublishedCratesTests(unittest.TestCase):
 			)
 			with self.assertRaisesRegex(
 				ValueError,
-				"crates.io has no foch-annotation, foch-lsp, foch-runner, foch-test, "
+				"crates.io has no foch-plugin-sdk, foch-annotation, foch-lsp, foch-test, foch-runtime, "
 				"foch-cli crate yet",
 			):
 				unpublished_crates(
@@ -801,7 +848,8 @@ class PreflightTests(unittest.TestCase):
 				("foch-annotation:unpublished", Status.PASS),
 				("foch-cli:unpublished", Status.PASS),
 				("foch-lsp:unpublished", Status.PASS),
-				("foch-runner:unpublished", Status.PASS),
+				("foch-plugin-sdk:unpublished", Status.PASS),
+				("foch-runtime:unpublished", Status.PASS),
 				("foch-test:unpublished", Status.PASS),
 				("pypi:version", Status.PASS),
 				("winget:version", Status.PASS),
@@ -816,7 +864,7 @@ class PreflightTests(unittest.TestCase):
 		output = io.StringIO()
 		with contextlib.redirect_stdout(output):
 			self.assertEqual(report("v0.0.1", results), 0)
-		self.assertIn("preflight v0.0.1: all 15 checks passed", output.getvalue())
+		self.assertIn("preflight v0.0.1: all 16 checks passed", output.getvalue())
 
 	def test_an_unreleasable_tag_skips_the_registry_checks(self) -> None:
 		routes: dict[str, Response] = grammar_routes(

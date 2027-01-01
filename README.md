@@ -8,7 +8,7 @@
 **For EU4 Mod Authors & Power Users:** Foch is a Clausewitz-aware toolkit for playset inspection, deterministic semantic merging with explicit conflict review, an editor Language Server (`foch lsp`), and an offline/in-game event test runner (`foch test`).
 
 > [!IMPORTANT]
-> **Alpha (`0.0.2`), EU4 only.** Foch passes its focused fixture gates and bounded Workshop probes, and supports Windows x64 EU4 `1.37.5` for native runtime plugins, but it does **not** yet have a complete accepted 14-case Workshop merge cohort. Do not treat it as an unattended one-click merger for arbitrary modlists; always review merge reports before enabling output. See [Honest Current Boundaries & Status](#current-boundary).
+> **EU4 only. Published alpha `0.0.2` · Unreleased candidate `0.0.3`.** Foch passes its focused fixture gates and bounded Workshop probes, and supports Windows x64 EU4 `1.37.5` for native runtime plugins, but it does **not** yet have a complete accepted 14-case Workshop merge cohort. Do not treat it as an unattended one-click merger for arbitrary modlists; always review merge reports before enabling output. See [Honest Current Boundaries & Status](#current-boundary).
 
 ---
 
@@ -21,7 +21,7 @@
 
 ### 1. Install `foch`
 
-Download the [latest GitHub Release](https://github.com/Acture/foch/releases/latest), or install `0.0.2` via uv, Cargo, or Homebrew. Every channel installs the same `foch` binary (including `foch plugin`, `foch merge`, `foch test`, and `foch lsp`) for Windows x64, Linux x64, and macOS arm64:
+Download the [latest GitHub Release](https://github.com/Acture/foch/releases/latest), or install the published `0.0.2` via uv, Cargo, or Homebrew. Every channel installs the same `foch` binary (including `foch plugin`, `foch merge`, `foch test`, and `foch lsp`) for Windows x64, Linux x64, and macOS arm64:
 
 | Channel | Command | Notes |
 | --- | --- | --- |
@@ -228,7 +228,7 @@ The root `Cargo.toml` is a virtual Cargo workspace alongside Bun packages for th
 
 Foch documents its exact verified capabilities and limits without overclaiming. Before relying on merge output or plugin launches, check these boundaries and the full evidence records in [`docs/project-status.md`](./docs/project-status.md) and [`docs/known-issues.md`](./docs/known-issues.md):
 
-1. **Alpha `0.0.2`, EU4 Only:**
+1. **Alpha `0.0.3` (unreleased), EU4 only**
    - Only **Europa Universalis IV** has verified loader, content-family, base-data, and merge behavior (`src/packages/foch/src/game/eu4`). Reusable CWT schema machinery under `src/packages/foch/src/game/schema` is infrastructure, not support for CK3, VIC3, HOI4, or Stellaris.
    - Native runtime DLL plugins and the typed data plane target **EU4 `1.37.5` on Windows x64** (`win32-x64`) exclusively and verify the executable SHA-256 before resolving hooks.
 2. **Merge Quality Has No Complete Accepted 14-Case Workshop Cohort Yet:**
@@ -255,7 +255,7 @@ To build the current development version from source:
 ```fish
 git clone https://github.com/Acture/foch.git
 cd foch
-git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config
+git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
 cargo install --path src/apps/foch-cli
 ```
 

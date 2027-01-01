@@ -8,7 +8,7 @@
 **面向 EU4 Mod 作者与进阶用户：** Foch 是一套理解 Clausewitz 引擎语义的工具链，提供播放集（Playset）检查、带显式冲突审阅的确定性语义合并、编辑器语言服务器（`foch lsp`），以及离线/真机事件测试运行器（`foch test`）。
 
 > [!IMPORTANT]
-> **Alpha 开发版（`0.0.2`），仅支持 EU4。** Foch 已通过针对性夹具门禁与受限创意工坊实测，原生运行时插件支持 Windows x64 EU4 `1.37.5`；但当前产品**尚未**完成全部 14 组（26 个 Mod）创意工坊合并验收队列。请勿将其视为任意 Mod 列表的“盲目一键合并器”，启用合并产物前请务必审阅合并报告。详见[当前能力边界与真实状态](#current-boundary)。
+> **仅支持 EU4。已发布 Alpha 版为 `0.0.2`，候选版 `0.0.3` 尚未发布。** Foch 已通过针对性夹具门禁与受限创意工坊实测，原生运行时插件支持 Windows x64 EU4 `1.37.5`；但当前产品**尚未**完成全部 14 组（26 个 Mod）创意工坊合并验收队列。请勿将其视为任意 Mod 列表的“盲目一键合并器”，启用合并产物前请务必审阅合并报告。详见[当前能力边界与真实状态](#current-boundary)。
 
 ---
 
@@ -21,7 +21,7 @@
 
 ### 1. 安装 `foch`
 
-可从 [GitHub Releases](https://github.com/Acture/foch/releases/latest) 直接下载，或通过 uv、Cargo、Homebrew 安装 `0.0.2`。所有渠道在 Windows x64、Linux x64 和 macOS arm64 上均安装同一个 `foch` 可执行程序（包含 `foch plugin`、`foch merge`、`foch test` 与 `foch lsp`）：
+可从 [GitHub Releases](https://github.com/Acture/foch/releases/latest) 直接下载，或通过 uv、Cargo、Homebrew 安装已发布的 `0.0.2`。所有渠道在 Windows x64、Linux x64 和 macOS arm64 上均安装同一个 `foch` 可执行程序（包含 `foch plugin`、`foch merge`、`foch test` 与 `foch lsp`）：
 
 | 安装渠道 | 命令 | 说明 |
 | --- | --- | --- |
@@ -230,7 +230,7 @@ foch test ./my-mod --out ./test-results --timeout 300
 
 Foch 严格区分“已验证的能力”与“尚未建立的保证”，绝不夸大宣传。在依赖合并输出或运行插件前，请了解以下边界，并参阅 [`docs/project-status.md`](./docs/project-status.md) 与 [`docs/known-issues.md`](./docs/known-issues.md) 中的完整实测记录：
 
-1. **Alpha `0.0.2`，仅支持 EU4：**
+1. **Alpha 候选版 `0.0.3`（尚未发布），仅支持 EU4**
    - 目前仅有 **《欧陆风云 IV》（EU4）** 具备经核验的加载器语义、内容族规则、基础数据快照与合并行为（`src/packages/foch/src/game/eu4`）。`src/packages/foch/src/game/schema` 下的通用 CWT 规则设施仅为基础架构，不代表已支持 CK3、VIC3、HOI4 或 Stellaris。
    - 原生运行时 DLL 插件与类型化数据平面严格绑定 **Windows x64 平台的 EU4 `1.37.5`**（`win32-x64`），并在解析钩子前校验游戏可执行文件 SHA-256。
 2. **合并质量尚未完成全部 14 组创意工坊验收队列：**
@@ -257,7 +257,7 @@ Foch 严格区分“已验证的能力”与“尚未建立的保证”，绝不
 ```fish
 git clone https://github.com/Acture/foch.git
 cd foch
-git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config
+git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
 cargo install --path src/apps/foch-cli
 ```
 

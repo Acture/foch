@@ -24,10 +24,10 @@ belong with them.
 foch-plugin-sdk = "0.0.3"
 ```
 
-A plugin that must keep building across SDK 0.0.x releases widens the
-requirement to `foch-plugin-sdk = ">=0.0.3, <0.1"`, so that the SDK the
-plugin links against and the SDK the engine ships never split into two
-versions in one build.
+A plugin can accept several SDK releases with
+`foch-plugin-sdk = ">=0.0.3, <0.1"`. Cargo can still resolve two different
+0.0.x versions in one build. If the plugin shares Rust SDK types with
+`foch-runtime`, pin the same SDK version as the runtime.
 
 A plugin builds a `cdylib` and hands the host its API table:
 

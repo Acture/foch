@@ -57,15 +57,9 @@ carry no EU4 base data; users build it from their own game installation.
      `git -C src/packages/tree-sitter-paradox checkout v0.3.0`) and commit it.
      The preflight compares the crates.io `.crate` with `cargo package` of the
      checkout byte for byte.
-2. ☐ Merge this source layout to `master` only together with the Homebrew
-   tap's HEAD formula. `Acture/homebrew-ac` `packaging/homebrew/Formula/foch.rb`
-   lists `public_submodules: %w[src/packages/tree-sitter-paradox vendor/cwtools-eu4-config]`
-   for its `head` spec, and its download strategy runs
-   `git submodule sync/update -- <paths>`, which fails the whole fetch on a
-   path that no longer exists. In the same window as the merge, after step 1,
-   change it to
-   `%w[src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config]`
-   (OSS-302 owns the tap).
+2. ☐ Confirm the Homebrew formula uses the release source archive. It must
+   include all three public submodules listed in step 6. A tap that also
+   builds from Git HEAD needs the same three paths.
 3. ☑ Yank the superseded product: `cargo yank --version 0.1.0 foch` (done on
    2026-10-08). While it is unyanked, `cargo install foch` installs it and the
    preflight refuses to publish.
@@ -94,11 +88,19 @@ carry no EU4 base data; users build it from their own game installation.
      except `tree-sitter-paradox` at X.Y.Z;
    - `THIRD-PARTY-LICENSES.txt`, which names the crate versions: regenerate it
      with cargo-about 0.9.2 as `src/apps/foch-cli/about.toml` describes;
-   - both version mentions in the README (the banner and "The Rust product is
-     versioned at") and the version in [`project-status.md`](./project-status.md).
+   - the desktop `package.json`, `bun.lock` and `src-tauri/tauri.conf.json`.
+     The portable build checks both Windows version fields on the desktop EXE.
+     The desktop Rust and frontend license lists come from cargo-about and Vite
+     in [the portable build](../src/tools/foch-dev/README.md).
+   - both READMEs and [project status](./project-status.md). Keep the install
+     instructions on the published version until the candidate ships.
 
-   `foch-desktop` is not released by this runbook; its `tauri.conf.json` and
-   `package.json` versions are not release identities. Commit and push.
+   Initialize the three public submodules on every clean release checkout,
+   including worktrees. Cargo loads the plugin manifest even for CLI builds.
+
+   ```sh
+   git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
+   ```
 7. ☐ `cargo fmt --all --check`
 8. ☐ `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 9. ☐ `cargo test --workspace`
@@ -120,7 +122,7 @@ carry no EU4 base data; users build it from their own game installation.
     check to pass:
     `uv run --locked --project src/tools/foch-dev python -m foch_dev release preflight --tag vX.Y.Z`
     (with `GITHUB_TOKEN` exported). Then, from a clean checkout of that commit
-    with both build submodules, run
+    with all three public submodules and native Git symlinks, run
     `cargo publish --dry-run --locked --allow-dirty -p foch -p foch-plugin-sdk -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
     It needs no token and builds the crates against the crates.io grammar, as
     the real publish does; `crate-smoke` packages the grammar locally instead.
@@ -165,23 +167,24 @@ carry no EU4 base data; users build it from their own game installation.
     the tag.
     - crates.io lets an account create a burst of 5 new crates, then 1 more
       every 10 minutes. One new crate fits in a burst.
-    - From a clean checkout of the tag with both build submodules, create a
+    - From a clean checkout of the tag with all three public submodules and
+      native Git symlinks, create a
       crates.io API token limited to the published crates (`foch`,
       `foch-annotation`, `foch-cli`, `foch-lsp`, `foch-plugin-sdk`,
       `foch-runtime` and `foch-test`), with the publish-new and publish-update
       scopes and a short expiry. With it in `CARGO_REGISTRY_TOKEN`, publish
       the crates
       `uv run --locked --project src/tools/foch-dev python -m foch_dev release unpublished --allow-new`
-      prints, one crate per command, in that order:
-      `cargo publish --locked --allow-dirty -p foch`, then `-p foch-plugin-sdk`,
-      then `-p foch-annotation`, then `-p foch-lsp`, then `-p foch-test`, then
-      `-p foch-runtime`, then `-p foch-cli`. That order is the dependency
-      order: a crate comes
-      after every workspace crate it depends on, so crates.io holds each
-      dependency before the crate that needs it. cargo
-      waits for each upload to reach the index. A crate whose dependency is
-      not on crates.io yet fails to package (`failed to select a version for
-      the requirement`), which is why the order is not optional.
+      prints together in one command. For a fresh release with all seven missing,
+      use `cargo publish --locked --allow-dirty -p foch -p foch-plugin-sdk -p foch-annotation -p foch-lsp -p foch-test -p foch-runtime -p foch-cli`.
+      A single Cargo plan waits for each dependency to appear in the index
+      before uploading dependents. Even an otherwise successful final upload
+      can time out waiting for visibility. Confirm the expected versions in
+      the index before continuing or retrying.
+      For a runtime-only first batch the dependency closure is `foch`,
+      `foch-plugin-sdk`, `foch-annotation`, `foch-test` and `foch-runtime`.
+      Include optional runner dependencies even when a plugin disables them.
+      Once indexed, the remaining batch is `foch-lsp` and `foch-cli`.
       `--allow-dirty` is required for the `foch` crate, whose CWT rule pack
       comes from a submodule the parent repository does not track; the
       checkout is the tag, so nothing else is uncommitted.

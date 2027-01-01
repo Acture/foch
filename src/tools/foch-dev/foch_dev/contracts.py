@@ -12,6 +12,7 @@ import yaml
 
 from .dist import DISTRIBUTION
 from .schema import SCHEMA_DIR, SUPPLEMENT_DIR
+from .versions import workspace_version
 from .winget import LICENSE_EXPRESSION
 from .winget import REPOSITORY_URL as WINGET_REPOSITORY_URL
 
@@ -543,6 +544,15 @@ def verify_desktop_sources(desktop_root: Path) -> None:
 		)
 
 
+def verify_desktop_version(desktop_root: Path, version: str) -> None:
+	for path in (
+		desktop_root / "package.json",
+		desktop_root / "src-tauri/tauri.conf.json",
+	):
+		if json_object(path).get("version") != version:
+			raise ValueError(f"{path} must declare the workspace version {version}")
+
+
 def verify_desktop_contract(repo_root: Path, packages: list[CargoPackage]) -> None:
 	desktop = next(
 		(package for package in packages if package["name"] == "foch-desktop"),
@@ -551,6 +561,10 @@ def verify_desktop_contract(repo_root: Path, packages: list[CargoPackage]) -> No
 	if desktop is None:
 		raise ValueError("foch-desktop Cargo package is missing")
 	desktop_root: Path = repo_root / "src" / "apps" / "foch-desktop"
+	version = workspace_version(repo_root)
+	if desktop["version"] != version:
+		raise ValueError(f"foch-desktop must use the workspace version {version}")
+	verify_desktop_version(desktop_root, version)
 	verify_desktop_rust_dependencies(desktop)
 	verify_desktop_frontend_dependencies(desktop_root)
 	verify_tauri_config(desktop_root / "src-tauri")

@@ -643,7 +643,8 @@ def unpublished_crates(
 
 	The order is the publish order: a crate comes after every workspace crate
 	it depends on, so crates.io holds each dependency before the crate that
-	needs it. `cargo publish` uploads the crates in the order it is given.
+	needs it. Pass the selection to Cargo together so it can wait for each
+	dependency to reach the index before publishing its dependents.
 
 	Trusted Publishing cannot create a crate, so unless `allow_new` (a publish
 	with an API token) it raises when crates.io has no crate of one of them at

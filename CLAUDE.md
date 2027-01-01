@@ -174,7 +174,7 @@ The root Cargo manifest only configures the workspace. The main library's
 `tests/`, `fuzz/` and `build.rs` live in `src/packages/foch/`. Keep fuzz as an
 independent cargo-fuzz workspace. Use package-local test fixtures, `docs/` for
 current usage, contributor guidance and architecture, and `scripts/` for
-operator workflows. Release source archives must include both build submodules
+operator workflows. Release source archives must include all three public submodules
 and work without `.git`.
 
 Public known issues and release guidance belong in `docs/`. Keep
@@ -243,15 +243,15 @@ should hold stable execution guidance, not rolling project baselines.
 
 Use `direnv` in the repo root and keep Node on the supported line: `>=22 <25`. Run `direnv allow` once after cloning. `node@25` is currently not a supported local development environment for `src/packages/tree-sitter-paradox`.
 
-Both build submodules must be checked out before anything builds, and `git worktree add` initializes none of the submodules:
+Check out the three public submodules before building the workspace. A new Git worktree starts without them.
 
 ```fish
-git submodule update --init src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config
+git submodule update --init src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
 ```
 
 A missing `src/packages/tree-sitter-paradox` fails at manifest load. A missing or empty `src/packages/foch/vendor/cwtools-eu4-config` fails the main library's build script, which compiles it into the embedded CWT rule pack; there is no schema-less build.
 
-CI and source packages initialize the two build submodules listed above.
+Cargo also loads the workspace member at `plugins/eu4-dynamic-trade-blackhole` even when building only the CLI. CI and source packages include all three public submodules.
 
 Three tests need privileges a restricted sandbox may withhold: `output_transaction_rejects_an_existing_unix_socket` binds a Unix socket, and `data_install_downloads_release_asset_from_manifest` and `page_fetch_is_frozen_and_reused_without_another_network_request` each open a local HTTP server. A sandbox denial there is an environment result, not a defect. Committing an analyzed merge also takes the installed base-snapshot lock under the user data directory; point `FOCH_DATA_DIR` at a cloned data directory when that path is not writable.
 

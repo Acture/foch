@@ -1,8 +1,8 @@
 # Project Status
 
 Checkpoint: 2026-11-30. Release `v0.0.2` is tagged at `6ac4b28`, including the
-stale LSP diagnostics fix `6d48fbe`; the `v0.0.3` candidate is prepared on the
-branch `release/v0.0.3-prep` and is neither tagged nor published.
+stale LSP diagnostics fix `6d48fbe`; the `v0.0.3` candidate is on `master`
+and is neither tagged nor published.
 Linear owns active work and blockers; this page
 records implementation and measured evidence.
 
@@ -18,7 +18,7 @@ for review. It is not a verified one-click merger for arbitrary modlists.
 | Input and paths | Ordered playsets, dependency precedence, validated game-relative paths, paired Workshop ACF identities | Source mods and game files are read-only during merge |
 | Parser and schema | Embedded CWT rules, syntax repair or isolation, family-aware structural analysis and numeric output | CWT coverage alone does not establish loader semantics |
 | LSP | Diagnostics, completion, hover, navigation, symbols, localisation stubs, syntax repair suggestions and generated-definition provenance | EU4 preview; cross-file findings refresh on save and are withheld for a file whose text differs from its scan |
-| Desktop | Direct library integration, input inspection and merge-review browsing | Commit/export and a durable merge session are not implemented; the CLI workflow does not distribute desktop |
+| Desktop | Direct library integration, input inspection and merge-review browsing | Commit/export and a durable merge session are not implemented; the 0.0.3 candidate adds a Windows x64 portable ZIP |
 | GUI migration | `decisions` mode migrates scripted GUI actions to player decisions | `window` and `mixed` are not implemented; generated gameplay has not been checked in game |
 | Runtime tests | Inline annotations and a built-in game runner | Previous native Windows EU4 1.37.5 checks cover isolated per-clause runs; shared sessions, arbitrary dates and hosted Wine CI remain unverified |
 | Offline test layer | `foch test --offline` interprets planned cases against a semantics catalog pinned to decompiled handlers (`foch-test/src/interpret`): flags, variables, `if` flow, country scopes with THIS/ROOT/PREV/FROM, event chains with delayed delivery, scripted trigger/effect inlining, deterministic random corners, war/alliance state, religion/culture/government slots, `every_country` over the case's named world, `take_decision` steps (offline), and observer mode on by default | Calibration corpora (the recorded 2026-10-02 game run, the online pipeline semantics, and a 2026-11-05 native Windows run that disproved hidden-option execution and corrected the model) all agree; the catalog is `unpinned` — a first real Windows batch (eu4.exe 1.37.5, Ghidra 12.1.3, JDK 21) ran end to end with all 16 primitives honestly recorded as `missing` — the registration shape needs evidence-driven iteration; observer mode defaults on and `ai = on` is a note, not a refusal |

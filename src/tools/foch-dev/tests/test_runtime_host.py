@@ -115,12 +115,15 @@ class RuntimeHostTests(unittest.TestCase):
 			readme.write_text("Host installation\n")
 			host = root / "foch_runtime_host.dll"
 			host.write_bytes(dll(list(PROXY_EXPORTS)))
-			with mock.patch.dict("os.environ", {"SOURCE_DATE_EPOCH": "315532800"}):
+			with mock.patch.dict("os.environ", {"SOURCE_DATE_EPOCH": "0"}):
 				archive = write_bundle(host, root / "out", root, "0.0.2")
 				second = write_bundle(host, root / "other", root, "0.0.2")
 			self.assertEqual(archive.name, "foch-runtime-host-0.0.2-win32-x64.zip")
 			self.assertEqual(archive.read_bytes(), second.read_bytes())
 			with zipfile.ZipFile(archive) as bundle:
+				self.assertEqual(
+					bundle.getinfo("foch_runtime.dll").date_time, (1980, 1, 1, 0, 0, 0)
+				)
 				self.assertEqual(bundle.read("foch_runtime.dll"), host.read_bytes())
 				self.assertNotIn("foch_runtime_host.dll", bundle.namelist())
 				self.assertIn(

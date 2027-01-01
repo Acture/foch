@@ -38,8 +38,13 @@ and refuses to overwrite an existing archive. It does not alter CLI wheels.
 the host DLL in one archive that a player unpacks and runs.
 
 ```fish
+bun install --frozen-lockfile
+bun run --cwd src/apps/foch-desktop build
 cargo build --release --locked -p foch-cli -p foch-runtime-host \
 	-p foch-desktop --features tauri/custom-protocol
+cargo about generate --frozen -m src/apps/foch-desktop/src-tauri/Cargo.toml \
+	-c src/apps/foch-cli/about.toml --target x86_64-pc-windows-msvc \
+	--features tauri/custom-protocol -o target/desktop-licenses.txt src/apps/foch-cli/about.hbs
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable package --out target/portable
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable check --archive target/portable/foch-<version>-win32-x64-portable.zip
 uv run --locked --project src/tools/foch-dev python -m foch_dev portable manifest \
@@ -47,8 +52,10 @@ uv run --locked --project src/tools/foch-dev python -m foch_dev portable manifes
 	--out target/portable/foch-<version>-win32-x64-portable.manifest.txt
 ```
 
+Vite emits the bundled frontend licenses in `dist/.vite/license.md`. Use
+cargo-about 0.9.2 with the locked dependencies cached for the Rust licenses.
 `package` refuses to overwrite an existing archive, and checks the PE images,
-the host's export roles and the version the CLI reports. `check` reads an
+the host's export roles, the desktop Windows version and the CLI version. `check` reads an
 archive back: it verifies the files, their recorded SHA-256 sums and the PE
 roles, then unpacks the CLI and runs the installed-binary checks on it.
 `manifest` writes the archive's own sum and size, and the sum and size of

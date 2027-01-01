@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Initialize public build submodules
-        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config
+        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
@@ -177,7 +177,7 @@ jobs:
 
       - name: Initialize public build submodules
         working-directory: ${{ github.workspace }}
-        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config
+        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
@@ -226,7 +226,7 @@ jobs:
 
       - name: Initialize public build submodules
         working-directory: ${{ github.workspace }}
-        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config
+        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
 
       - name: Create source tarball
         shell: bash
@@ -415,7 +415,7 @@ jobs:
           persist-credentials: false
 
       - name: Initialize public build submodules
-        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config
+        run: git submodule update --init --recursive src/packages/tree-sitter-paradox src/packages/foch/vendor/cwtools-eu4-config plugins/eu4-dynamic-trade-blackhole
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
@@ -464,11 +464,9 @@ jobs:
         id: auth
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
 
-      # One crate per upload, in the order `release unpublished` printed: a
-      # crate comes after every workspace crate it depends on, so crates.io
-      # holds each dependency before the crate that needs it. cargo waits for
-      # the index to carry an upload before the next one starts, and a crate
-      # whose dependency is not on crates.io yet fails instead of uploading.
+      # Keep the remaining graph in one Cargo publish plan. Cargo waits for
+      # index visibility before releasing dependents. On a timeout check
+      # the index before retrying, including for the final upload.
       # --allow-dirty: the `foch` crate ships its CWT rule pack from the
       # cwtools-eu4-config submodule, whose files the parent repository does
       # not track, so cargo refuses to package them without the flag. The
@@ -480,9 +478,11 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           set -euo pipefail
+          packages=()
           while read -r crate; do
-            cargo publish --locked --allow-dirty -p "$crate"
+            packages+=(-p "$crate")
           done < "$RUNNER_TEMP/unpublished-crates.txt"
+          cargo publish --locked --allow-dirty "${packages[@]}"
 
   publish-pypi:
     name: Publish to PyPI
