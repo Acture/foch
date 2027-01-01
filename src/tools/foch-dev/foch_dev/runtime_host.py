@@ -9,14 +9,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
-import stat
-import time
-import zipfile
 from pathlib import Path
 
 import pefile
 
-from .dist import source_date_epoch
+from .dist import TEXT_MODE, ArchiveEntry, source_date_epoch, write_zip
 from .repository import find_repository
 from .versions import releasable_version, workspace_version
 
@@ -149,14 +146,10 @@ def write_bundle(host: Path, output: Path, repo: Path, version: str) -> Path:
 	).encode()
 	output.mkdir(parents=True, exist_ok=True)
 	archive = output / f"foch-runtime-host-{version}-win32-x64.zip"
-	date = time.gmtime(source_date_epoch(os.environ))[:6]
-	with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
-		for name, content in sorted(files.items()):
-			info = zipfile.ZipInfo(name, date_time=date)
-			info.create_system = 3
-			info.external_attr = (stat.S_IFREG | 0o644) << 16
-			info.compress_type = zipfile.ZIP_DEFLATED
-			bundle.writestr(info, content)
+	entries = [
+		ArchiveEntry(name, data, TEXT_MODE) for name, data in sorted(files.items())
+	]
+	write_zip(entries, archive, source_date_epoch(os.environ), exclusive=True)
 	return archive
 
 

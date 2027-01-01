@@ -28,7 +28,6 @@ import os
 import stat
 import subprocess
 import tempfile
-import time
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -36,7 +35,14 @@ from pathlib import Path
 import pefile
 
 from .binary import FochIdentity, scratch_environment, verify_foch
-from .dist import ARCHIVE_LICENSES, EXECUTABLE_MODE, TEXT_MODE, source_date_epoch
+from .dist import (
+	ARCHIVE_LICENSES,
+	EXECUTABLE_MODE,
+	TEXT_MODE,
+	ArchiveEntry,
+	source_date_epoch,
+	write_zip,
+)
 from .repository import find_repository
 from .runtime_host import DISTRIBUTED_DLL, validate_host
 from .schema import repository_schema_hash
@@ -49,6 +55,11 @@ README_NAME: str = "README-portable.md"
 SUMS_NAME: str = "SHA256SUMS.txt"
 TARGET: str = "win32-x64"
 AMD64: int = 0x8664
+PORTABLE_LICENSES: dict[str, str] = {
+	**ARCHIVE_LICENSES,
+	"target/desktop-licenses.txt": "LICENSES-desktop-rust.txt",
+	"src/apps/foch-desktop/dist/.vite/license.md": "LICENSES-desktop-frontend.md",
+}
 
 
 def readme(version: str) -> str:
@@ -67,6 +78,7 @@ installation.
 | `foch-desktop.exe` | The player-facing desktop app (Tauri and React). |
 | `foch.exe` | The `foch` command-line program: `foch merge`, `foch plugin`, `foch test`, `foch lsp`. |
 | `foch_runtime.dll` | The optional native plugin host. The CLI finds it next to `foch.exe`. |
+| `LICENSES-desktop-rust.txt`, `LICENSES-desktop-frontend.md` | Licenses for the desktop application and its embedded frontend. |
 | `LICENSE`, `LICENSE-MERGIRAF.txt`, `NOTICE.md`, `THIRD-PARTY-LICENSES.txt`, `LICENSE-cwtools-eu4-config.txt` | The license texts of the programs in this archive. |
 | `SHA256SUMS.txt` | The SHA-256 sum of every other file here. |
 
@@ -81,15 +93,33 @@ into its own plugin workspace from their own releases.
 """
 
 
-def amd64(data: bytes, name: str) -> None:
-	"""Fail unless `data` is an AMD64 PE image."""
+def amd64(data: bytes, name: str, *, version: str | None = None) -> None:
+	"""Check an x64 executable and, for the desktop app, its Windows version."""
 	try:
 		image = pefile.PE(data=data, fast_load=True)
 	except pefile.PEFormatError as error:
 		raise ValueError(f"{name} is not a PE image: {error}") from error
 	try:
-		if image.FILE_HEADER.Machine != AMD64:
-			raise ValueError(f"{name} is not an AMD64 image")
+		if (
+			image.FILE_HEADER.Machine != AMD64
+			or not image.is_exe()
+			or image.OPTIONAL_HEADER.Magic != 0x20B
+		):
+			raise ValueError(f"{name} is not an AMD64 executable")
+		if version is not None:
+			image.parse_data_directories(
+				directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]]
+			)
+			versions = {
+				table.entries.get(key)
+				for group in getattr(image, "FileInfo", [])
+				for record in group
+				if record.Key == b"StringFileInfo"
+				for table in record.StringTable
+				for key in (b"FileVersion", b"ProductVersion")
+			}
+			if versions != {version.encode()}:
+				raise ValueError(f"{name} must report Windows version {version}")
 	finally:
 		image.close()
 
@@ -119,6 +149,15 @@ def reported_version(cli: Path, version: str) -> None:
 		)
 
 
+def validate_payload(files: Mapping[str, bytes], version: str) -> None:
+	for name in PORTABLE_LICENSES.values():
+		if not files[name].strip():
+			raise ValueError(f"empty license file: {name}")
+	amd64(files[DESKTOP_EXECUTABLE], DESKTOP_EXECUTABLE, version=version)
+	amd64(files[CLI_EXECUTABLE], CLI_EXECUTABLE)
+	validate_host(files[DISTRIBUTED_DLL])
+
+
 def archive_files(
 	repo: Path,
 	desktop: Path,
@@ -128,15 +167,13 @@ def archive_files(
 ) -> dict[str, bytes]:
 	"""The files the portable archive carries, keyed by their archive name."""
 	files: dict[str, bytes] = {
-		archive_name: (repo / wheel_name).read_bytes()
-		for wheel_name, archive_name in ARCHIVE_LICENSES.items()
+		archive_name: (repo / source).read_bytes()
+		for source, archive_name in PORTABLE_LICENSES.items()
 	}
 	files[DESKTOP_EXECUTABLE] = desktop.read_bytes()
 	files[CLI_EXECUTABLE] = cli.read_bytes()
 	files[DISTRIBUTED_DLL] = host.read_bytes()
-	amd64(files[DESKTOP_EXECUTABLE], DESKTOP_EXECUTABLE)
-	amd64(files[CLI_EXECUTABLE], CLI_EXECUTABLE)
-	validate_host(files[DISTRIBUTED_DLL])
+	validate_payload(files, version)
 	reported_version(cli, version)
 	files[README_NAME] = readme(version).encode("utf-8")
 	files[SUMS_NAME] = sums(files)
@@ -147,15 +184,13 @@ def write_archive(files: Mapping[str, bytes], output: Path, version: str) -> Pat
 	"""Write the portable archive; its bytes depend only on `files` and the epoch."""
 	output.mkdir(parents=True, exist_ok=True)
 	archive = output / f"foch-{version}-{TARGET}-portable.zip"
-	date = time.gmtime(source_date_epoch(os.environ))[:6]
-	with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
-		for name, content in sorted(files.items()):
-			info = zipfile.ZipInfo(name, date_time=date)
-			info.create_system = 3
-			mode = EXECUTABLE_MODE if name.endswith(".exe") else TEXT_MODE
-			info.external_attr = (stat.S_IFREG | mode) << 16
-			info.compress_type = zipfile.ZIP_DEFLATED
-			bundle.writestr(info, content)
+	entries = [
+		ArchiveEntry(
+			name, content, EXECUTABLE_MODE if name.endswith(".exe") else TEXT_MODE
+		)
+		for name, content in sorted(files.items())
+	]
+	write_zip(entries, archive, source_date_epoch(os.environ), exclusive=True)
 	return archive
 
 
@@ -165,6 +200,12 @@ def read_archive(archive: Path) -> dict[str, bytes]:
 		names = bundle.namelist()
 		if len(names) != len(set(names)):
 			raise ValueError(f"{archive.name} has duplicate entries")
+		if any(
+			info.is_dir()
+			or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+			for info in bundle.infolist()
+		):
+			raise ValueError(f"{archive.name} has non-file entries")
 		return {name: bundle.read(name) for name in names}
 
 
@@ -192,7 +233,7 @@ def check_archive(archive: Path, repo: Path) -> None:
 		DISTRIBUTED_DLL,
 		README_NAME,
 		SUMS_NAME,
-		*ARCHIVE_LICENSES.values(),
+		*PORTABLE_LICENSES.values(),
 	}
 	missing = sorted(required - files.keys())
 	if missing:
@@ -200,9 +241,6 @@ def check_archive(archive: Path, repo: Path) -> None:
 	unexpected = sorted(files.keys() - required)
 	if unexpected:
 		raise ValueError(f"{archive.name} carries unexpected files {unexpected}")
-	amd64(files[DESKTOP_EXECUTABLE], DESKTOP_EXECUTABLE)
-	amd64(files[CLI_EXECUTABLE], CLI_EXECUTABLE)
-	validate_host(files[DISTRIBUTED_DLL])
 	recorded = files[SUMS_NAME].decode("utf-8").splitlines()
 	expected = (
 		sums({name: data for name, data in files.items() if name != SUMS_NAME})
@@ -211,8 +249,10 @@ def check_archive(archive: Path, repo: Path) -> None:
 	)
 	if recorded != expected:
 		raise ValueError(f"{archive.name} {SUMS_NAME} does not match its files")
+	version = workspace_version(repo)
+	validate_payload(files, version)
 	identity = FochIdentity(
-		version=workspace_version(repo),
+		version=version,
 		cwt_schema_id=repository_schema_hash(repo),
 	)
 	with tempfile.TemporaryDirectory(prefix="foch-portable-") as work:

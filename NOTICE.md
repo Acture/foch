@@ -63,11 +63,16 @@ Each release archive carries `LICENSE`, `LICENSE-MERGIRAF.txt`, this notice,
 same texts under `.dist-info/licenses/`, the CWTools one as
 `src/packages/foch/vendor/cwtools-eu4-config/LICENSE`.
 
+The Windows portable ZIP also carries the desktop Rust licenses in
+`LICENSES-desktop-rust.txt` and the embedded frontend licenses in
+`LICENSES-desktop-frontend.md`.
+
 ## Source code
 
 The Corresponding Source of `foch` release `<version>`, which `foch --version`
 reports, is tag `v<version>` of <https://github.com/Acture/foch> together with
-its two build submodules, `src/packages/tree-sitter-paradox` and
-`src/packages/foch/vendor/cwtools-eu4-config`. It is published as
+its three public submodules, `src/packages/tree-sitter-paradox`,
+`src/packages/foch/vendor/cwtools-eu4-config` and
+`plugins/eu4-dynamic-trade-blackhole`. It is published as
 `foch-<version>-source.tar.gz` on that tag's GitHub release. GitHub's automatic
 "Source code" downloads leave out the submodules.

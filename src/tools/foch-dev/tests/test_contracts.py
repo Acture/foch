@@ -16,9 +16,12 @@ from foch_dev.contracts import (
 	source_violations,
 	verify_desktop_frontend_dependencies,
 	verify_desktop_rust_dependencies,
+	verify_desktop_version,
 	verify_publishable_closure,
 	verify_schema_in_package,
+	workflow_jobs,
 	workflow_problems,
+	workflow_steps,
 )
 from foch_dev.schema import SCHEMA_DIR, SUPPLEMENT_DIR
 
@@ -82,14 +85,16 @@ LIBRARIES: dict[str, tuple[str, ...]] = {
 	"foch-annotation": ("foch",),
 	"foch-test": ("foch", "foch-annotation"),
 	"foch-lsp": ("foch", "foch-annotation"),
-	"foch-runner": ("foch", "foch-test"),
+	"foch-plugin-sdk": (),
+	"foch-runtime": ("foch", "foch-test", "foch-plugin-sdk"),
 }
 PUBLISHED: tuple[str, ...] = (
 	"foch",
 	"foch-annotation",
 	"foch-cli",
 	"foch-lsp",
-	"foch-runner",
+	"foch-plugin-sdk",
+	"foch-runtime",
 	"foch-test",
 )
 
@@ -105,13 +110,13 @@ def workspace_packages(
 			"src/packages/foch",
 			cargo_dependency(
 				"tree-sitter-paradox",
-				req="=0.2.0",
+				req="=0.3.0",
 				path="/workspace/src/packages/tree-sitter-paradox",
 			),
 			cargo_dependency(
 				"tree-sitter-paradox",
 				kind="build",
-				req="=0.2.0",
+				req="=0.3.0",
 				path="/workspace/src/packages/tree-sitter-paradox",
 			),
 		),
@@ -127,7 +132,11 @@ def workspace_packages(
 			"foch-cli",
 			"src/apps/foch-cli",
 			library_dependency("foch", req=foch_req),
-			*(library_dependency(name) for name in LIBRARIES),
+			*(
+				library_dependency(name)
+				for name in LIBRARIES
+				if name != "foch-plugin-sdk"
+			),
 			*cli_dependencies,
 		),
 		cargo_package(
@@ -137,7 +146,7 @@ def workspace_packages(
 			publish=[],
 		),
 		cargo_package(
-			"tree-sitter-paradox", "src/packages/tree-sitter-paradox", version="0.2.0"
+			"tree-sitter-paradox", "src/packages/tree-sitter-paradox", version="0.3.0"
 		),
 	]
 
@@ -147,6 +156,21 @@ def package_named(packages: list[CargoPackage], name: str) -> CargoPackage:
 
 
 class DesktopContractTests(unittest.TestCase):
+	def test_desktop_metadata_tracks_the_workspace(self) -> None:
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			(root / "src-tauri").mkdir()
+			paths = (root / "package.json", root / "src-tauri/tauri.conf.json")
+			for path in paths:
+				path.write_text('{"version":"0.0.3"}', encoding="utf-8")
+			verify_desktop_version(root, "0.0.3")
+			for path in paths:
+				with self.subTest(path=path):
+					path.write_text('{"version":"0.0.1"}', encoding="utf-8")
+					with self.assertRaisesRegex(ValueError, "workspace version"):
+						verify_desktop_version(root, "0.0.3")
+					path.write_text('{"version":"0.0.3"}', encoding="utf-8")
+
 	def test_rejects_forbidden_target_specific_dev_dependency(self) -> None:
 		package = desktop_package(
 			cargo_dependency("foch-cli", kind="dev", target="cfg(windows)")
@@ -257,10 +281,11 @@ class PublishableClosureTests(unittest.TestCase):
 			publish_order(packages),
 			(
 				"foch",
+				"foch-plugin-sdk",
 				"foch-annotation",
 				"foch-lsp",
 				"foch-test",
-				"foch-runner",
+				"foch-runtime",
 				"foch-cli",
 			),
 		)
@@ -295,10 +320,12 @@ class PublishableClosureTests(unittest.TestCase):
 
 	def test_rejects_a_loose_pin_between_internal_libraries(self) -> None:
 		packages = workspace_packages()
-		package_named(packages, "foch-runner")["dependencies"][1]["req"] = "^0.0.1"
+		package_named(packages, "foch-runtime")["dependencies"][1]["req"] = "^0.0.1"
 		self.assertEqual(
 			publishable_closure_problems(packages),
-			["foch-runner -> foch-test (normal): requires '^0.0.1', expected '=0.0.1'"],
+			[
+				"foch-runtime -> foch-test (normal): requires '^0.0.1', expected '=0.0.1'"
+			],
 		)
 
 	def test_rejects_a_dependency_on_a_never_published_package(self) -> None:
@@ -487,6 +514,39 @@ class ReleaseChecklistTests(unittest.TestCase):
 
 
 class WorkflowContractTests(unittest.TestCase):
+	def test_release_jobs_initialize_every_public_workspace_input(self) -> None:
+		root = Path(__file__).resolve().parents[4]
+		jobs = workflow_jobs(root / ".github/workflows/release.yml")
+		for name in (
+			"preflight",
+			"package-vsix",
+			"build-source-archive",
+			"publish-crates",
+		):
+			with self.subTest(job=name):
+				commands = [
+					str(step.get("run", "")) for step in workflow_steps(jobs[name])
+				]
+				update = next(
+					command for command in commands if "git submodule update" in command
+				)
+				for path in (
+					"src/packages/tree-sitter-paradox",
+					SCHEMA_DIR.as_posix(),
+					"plugins/eu4-dynamic-trade-blackhole",
+				):
+					self.assertIn(path, update.split())
+
+	def test_release_submits_all_missing_crates_in_one_cargo_plan(self) -> None:
+		root = Path(__file__).resolve().parents[4]
+		jobs = workflow_jobs(root / ".github/workflows/release.yml")
+		commands = [
+			str(step.get("run", "")) for step in workflow_steps(jobs["publish-crates"])
+		]
+		upload = next(command for command in commands if "cargo publish " in command)
+		self.assertIn('packages+=(-p "$crate")', upload)
+		self.assertIn('cargo publish --locked --allow-dirty "${packages[@]}"', upload)
+
 	def test_accepts_workflows_that_publish_the_portable_package(self) -> None:
 		with tempfile.TemporaryDirectory() as directory:
 			repo_root = Path(directory)

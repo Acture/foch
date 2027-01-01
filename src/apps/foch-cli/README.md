@@ -57,9 +57,10 @@ their own licenses. See
 [THIRD-PARTY-LICENSES.txt](https://github.com/Acture/foch/blob/master/THIRD-PARTY-LICENSES.txt).
 
 The source of each release is tag `v<version>` of
-<https://github.com/Acture/foch> with its two build submodules,
-`src/packages/tree-sitter-paradox` and
-`src/packages/foch/vendor/cwtools-eu4-config`. It is published as
+<https://github.com/Acture/foch> with its three public submodules,
+`src/packages/tree-sitter-paradox`,
+`src/packages/foch/vendor/cwtools-eu4-config` and
+`plugins/eu4-dynamic-trade-blackhole`. It is published as
 `foch-<version>-source.tar.gz` on that tag's
 [GitHub release](https://github.com/Acture/foch/releases); GitHub's automatic
 source downloads leave out the submodules.

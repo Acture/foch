@@ -364,7 +364,7 @@ jobs:
 
   portable:
     name: Portable package (win32-x64)
-    needs: metadata
+    needs: [metadata, third-party-licenses]
     # release.yml passes the version; the pull request and push triggers leave
     # it empty. A release build of the desktop app costs more than the other
     # jobs, so only the release path builds the portable package.
@@ -421,6 +421,12 @@ jobs:
       # frontend instead of the development server.
       - name: Build the release binaries
         run: cargo build --release --locked -p foch-cli -p foch-runtime-host -p foch-desktop --features tauri/custom-protocol
+
+      - name: Download the desktop Rust license texts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: desktop-licenses
+          path: target
 
       - name: Package the portable archive
         run: uv run --locked --no-dev --project src/tools/foch-dev python -m foch_dev portable package --out release
@@ -486,3 +492,17 @@ jobs:
             echo "THIRD-PARTY-LICENSES.txt is stale; regenerate it as src/apps/foch-cli/about.toml describes" >&2
             exit 1
           fi
+
+      - name: Collect the desktop Rust licenses for Windows
+        run: |
+          cargo about generate --frozen -m src/apps/foch-desktop/src-tauri/Cargo.toml \
+            -c src/apps/foch-cli/about.toml --target x86_64-pc-windows-msvc \
+            --features tauri/custom-protocol -o desktop-licenses.txt src/apps/foch-cli/about.hbs
+
+      - name: Upload desktop Rust licenses for the portable build
+        if: inputs.version != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-licenses
+          path: desktop-licenses.txt
+          if-no-files-found: error
